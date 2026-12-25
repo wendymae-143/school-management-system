@@ -171,13 +171,13 @@ const TYPES = ['New student', 'Old student', 'Transferee', 'Returning student'];
 function addAutomaticFees(enrollmentId, y, gradeId, user) {
   for (const f of all('SELECT * FROM fees WHERE sy_id=? AND active=1 AND automatic=1 AND amount>0 AND (grade_level_id IS NULL OR grade_level_id=?) ORDER BY id', y, gradeId)) {
     if (one('SELECT 1 ok FROM charges WHERE enrollment_id=? AND fee_id=? AND voided_at IS NULL', enrollmentId, f.id)) continue;
-    insert('charges', { enrollment_id: enrollmentId, fee_id: f.id, name: f.name, category: f.category, amount: f.amount, automatic: 1, due_date: f.at_enrollment ? today() : null, created_at: now(), created_by: user?.id });
+    insert('charges', { enrollment_id: enrollmentId, fee_id: f.id, name: f.name, category: f.category, amount: f.amount, automatic: 1, due_date: f.at_enrollment ? today() : null, from_tuition: f.from_tuition, created_at: now(), created_by: user?.id });
   }
 }
 const readPlan = (id, y) => { if (!id) return null; const p = one('SELECT id FROM plans WHERE id=? AND sy_id=? AND active=1', Number(id), y); need(p, 'Please choose a payment plan.'); return p.id; };
 def('enroll.options', ['enroll.manage', 'charges.manage'], () => { const y = sy(); return {
   plans: all('SELECT id,name FROM plans WHERE sy_id=? AND active=1 ORDER BY id', y.id), types: TYPES, requirements: C.getSetting('requirements').split('\n').map((x) => x.trim()).filter(Boolean),
-  fees: all('SELECT name,category,amount,grade_level_id,at_enrollment FROM fees WHERE sy_id=? AND active=1 AND automatic=1 ORDER BY id', y.id) }; });
+  fees: all('SELECT name,category,amount,grade_level_id,at_enrollment,from_tuition,1 automatic,1 active FROM fees WHERE sy_id=? AND active=1 AND automatic=1 ORDER BY id', y.id) }; });
 def('enroll.lookup', 'enroll.manage', (_, a) => {
   const words = String(a.q || '').trim().split(/[\s,]+/).filter(Boolean).slice(0, 5); if (!words.length) return []; const y = sy();
   return all(`SELECT s.id, s.student_no, s.lrn, s.birthdate, ${NAME} name, g.name last_grade, g.sort last_sort, sy.name last_sy, (SELECT status FROM enrollments z WHERE z.student_id=s.id AND z.sy_id=? AND z.status<>'cancelled') this_year
@@ -470,12 +470,12 @@ def('attendance.sheet', ['attendance.take', 'grades.view'], ({ user }, a) => {
 def('attendance.student', 'grades.view', ({ user }, a) => { A.assertReportCard(user, a.student_id); return all("SELECT e.id, y.*, e.id eid, g.name grade, x.name section FROM enrollments e JOIN school_years y ON y.id=e.sy_id JOIN grade_levels g ON g.id=e.grade_level_id LEFT JOIN sections x ON x.id=e.section_id WHERE e.student_id=? AND e.status IN ('enrolled','withdrawn') ORDER BY y.name DESC", Number(a.student_id)).map((e) => ({ sy: e.name, grade: e.grade, section: e.section, ...T.year(e.eid, e), events: T.events(e.eid, e) })); });
 
 // ===== Fees, discounts, payment plans =====
-const CATEGORIES = ['Tuition', 'Miscellaneous', 'Books and supplies', 'Uniform', 'Activities', 'Other'];
+const CATEGORIES = ['Tuition', 'Registration', 'Miscellaneous', 'Books and supplies', 'Uniform', 'Activities', 'Other'];
 def('fees.all', 'fees.manage', () => { const y = sy(); return { categories: CATEGORIES, late_rule: C.getSetting('late_rule', 'catchup'),
   fees: all('SELECT f.*, g.name grade FROM fees f LEFT JOIN grade_levels g ON g.id=f.grade_level_id WHERE f.sy_id=? ORDER BY f.active DESC, f.category<>\'Tuition\', g.sort IS NOT NULL, g.sort, f.id', y.id),
   discounts: all('SELECT * FROM discounts ORDER BY active DESC, name'), plans: all('SELECT * FROM plans WHERE sy_id=? ORDER BY active DESC, id', y.id).map((p) => ({ ...p, schedule: JSON.parse(p.schedule) })) }; });
 def('fees.save', 'fees.manage', ({ user }, a) => {
-  const r = { name: text(a.name, 'Name of fee', { required: true, max: 80 }), category: pick(a.category, CATEGORIES, 'Kind of fee'), amount: cents(a.amount, 'Amount'), automatic: bool(a.automatic), at_enrollment: bool(a.at_enrollment), active: a.active === undefined ? 1 : bool(a.active), grade_level_id: a.grade_level_id ? get('grade_levels', a.grade_level_id, 'The grade level').id : null };
+  const r = { name: text(a.name, 'Name of fee', { required: true, max: 80 }), category: pick(a.category, CATEGORIES, 'Kind of fee'), amount: cents(a.amount, 'Amount'), automatic: bool(a.automatic), at_enrollment: bool(a.at_enrollment), from_tuition: a.category === 'Tuition' ? 0 : bool(a.from_tuition === 'yes' || a.from_tuition), active: a.active === undefined ? 1 : bool(a.active), grade_level_id: a.grade_level_id ? get('grade_levels', a.grade_level_id, 'The grade level').id : null };
   need(r.amount > 0, 'The amount must be more than zero.');
   if (a.id) update('fees', get('fees', a.id, 'The fee').id, r); else insert('fees', { ...r, sy_id: sy().id }); log(user, `Saved fee ${r.name}: ${peso(r.amount)}`); return { ok: true };
 });
@@ -483,7 +483,7 @@ const missingFee = (f) => all(`SELECT e.id FROM enrollments e WHERE e.sy_id=? AN
 def('fees.missing', 'fees.manage', (_, a) => ({ n: missingFee(get('fees', a.id, 'The fee')).length }));
 def('fees.apply', 'fees.manage', ({ user }, a) => {
   const f = get('fees', a.id, 'The fee'); need(f.active && f.amount > 0, 'This fee is turned off.'); const due = date(a.due_date, 'Due date', false); const list = missingFee(f);
-  for (const e of list) insert('charges', { enrollment_id: e.id, fee_id: f.id, name: f.name, category: f.category, amount: f.amount, due_date: due, created_at: now(), created_by: user.id });
+  for (const e of list) insert('charges', { enrollment_id: e.id, fee_id: f.id, name: f.name, category: f.category, amount: f.amount, due_date: due, from_tuition: f.from_tuition, created_at: now(), created_by: user.id });
   log(user, `Added fee ${f.name} to ${list.length} student account(s)`); return { n: list.length };
 });
 def('discounts.save', 'fees.manage', ({ user }, a) => {
@@ -521,9 +521,12 @@ def('billing.find', 'billing.view', ({ user }, a) => {
 });
 const openEnrollment = (id) => { const e = get('enrollments', id, 'The account'); need(e.status !== 'cancelled', 'This enrollment was cancelled.'); e.who = one(`SELECT ${NAME} n FROM students s WHERE s.id=?`, e.student_id).n; return e; };
 def('charges.add', 'charges.manage', ({ user }, a) => {
-  const e = openEnrollment(a.enrollment_id); const r = { name: text(a.name, 'What is the charge for', { required: true, max: 80 }), category: pick(a.category, CATEGORIES, 'Kind of charge'), amount: cents(a.amount, 'Amount'), due_date: date(a.due_date, 'Due date', false) }; need(r.amount > 0, 'The amount must be more than zero.');
+  const e = openEnrollment(a.enrollment_id); const r = { name: text(a.name, 'What is the charge for', { required: true, max: 80 }), category: pick(a.category, CATEGORIES, 'Kind of charge'), amount: cents(a.amount, 'Amount'), due_date: date(a.due_date, 'Due date', false), from_tuition: a.category !== 'Tuition' && a.from_tuition === 'yes' ? 1 : 0 }; need(r.amount > 0, 'The amount must be more than zero.');
   insert('charges', { ...r, enrollment_id: e.id, created_at: now(), created_by: user.id }); log(user, `Added charge ${r.name} ${peso(r.amount)} to ${e.who}`); return { ok: true };
 });
+def('charges.tuition', 'charges.manage', ({ user }, a) => { const c = get('charges', a.id, 'The charge'); need(!c.voided_at, 'This charge was already removed.'); need(c.category !== 'Tuition', 'This is the tuition itself.'); const e = openEnrollment(c.enrollment_id); const part = a.from_tuition === 'yes' ? 1 : 0;
+  need(!part || one("SELECT 1 ok FROM charges WHERE enrollment_id=? AND category='Tuition' AND voided_at IS NULL", e.id), 'This student has no tuition charge, so there is nothing to take this fee from.');
+  update('charges', c.id, { from_tuition: part }); log(user, `Made ${c.name} ${peso(c.amount)} ${part ? 'part of the tuition' : 'separate from the tuition'} for ${e.who}`); return { ok: true }; });
 def('charges.void', 'charges.manage', ({ user }, a) => { const c = get('charges', a.id, 'The charge'); need(!c.voided_at, 'This charge was already removed.'); const why = text(a.reason, 'Reason', { required: true, max: 200 });
   update('charges', c.id, { voided_at: now(), voided_by: user.id, void_reason: why }); log(user, `Removed charge ${c.name} ${peso(c.amount)} from ${openEnrollment(c.enrollment_id).who}. Reason: ${why}`); return { ok: true }; });
 def('charges.discount', 'charges.manage', ({ user }, a) => { const e = openEnrollment(a.enrollment_id); const d = get('discounts', a.discount_id, 'The discount'); need(d.active, 'This discount is turned off.');
@@ -589,7 +592,7 @@ const REPORTS = {
     const by = {}; for (const r of rows) by[r.method] = (by[r.method] || 0) + r.amount; return { from, to, summary: Object.entries(by), columns: [['Date'], ['Receipt no.'], ['Official receipt no.'], ['Student'], ['Grade level'], ['How paid'], ['Received by'], ['Amount', 'm']], rows: rows.map(Object.values), total: true, empty: 'No payments were received on these dates.' }; }, ['from', 'to']],
   balances: ['reports.finance', 'Unpaid balances', 'Students who still have a balance, and how much is already late', (a, y) => { const rows = all(`SELECT e.id, s.student_no, ${NAME} name, g.name grade, COALESCE(x.name,'') section, COALESCE(s.guardian_phone,'') phone FROM enrollments e JOIN students s ON s.id=e.student_id JOIN grade_levels g ON g.id=e.grade_level_id LEFT JOIN sections x ON x.id=e.section_id WHERE e.sy_id=? AND e.status<>'cancelled' ${a.grade ? 'AND g.id=?' : ''} ORDER BY g.sort, x.name, ${BYNAME}`, ...[y.id, ...(a.grade ? [Number(a.grade)] : [])]);
     return { columns: [['Student no.'], ['Name'], ['Grade level'], ['Section'], ['Contact number'], ['Total fees', 'm'], ['Paid', 'm'], ['Late', 'm'], ['Remaining balance', 'm']], rows: rows.map((r) => { const c = account(r.id); return [r.student_no, r.name, r.grade, r.section, r.phone, c.net, c.paid, c.overdue, c.balance]; }).filter((r) => r[8] > 0), total: true, empty: 'Everyone is fully paid.' }; }, ['grade']],
-  discounts: ['reports.finance', 'Discounts given', 'All student discounts for the school year', (a, y) => { const rows = []; for (const e of all(`SELECT DISTINCT e.id, ${NAME} name, g.name grade, g.sort FROM enrollments e JOIN students s ON s.id=e.student_id JOIN grade_levels g ON g.id=e.grade_level_id JOIN student_discounts d ON d.enrollment_id=e.id WHERE e.sy_id=? AND e.status<>'cancelled' AND d.voided_at IS NULL ORDER BY g.sort, name`, y.id)) for (const d of account(e.id).discounts) if (d.amount) rows.push([e.name, e.grade, d.name, d.amount]);
+  discounts: ['reports.finance', 'Discounts given', 'All student discounts for the school year', (a, y) => { const rows = []; for (const e of all(`SELECT DISTINCT e.id, ${NAME} name, g.name grade, g.sort FROM enrollments e JOIN students s ON s.id=e.student_id JOIN grade_levels g ON g.id=e.grade_level_id JOIN student_discounts d ON d.enrollment_id=e.id WHERE e.sy_id=? AND e.status<>'cancelled' AND d.voided_at IS NULL ORDER BY g.sort, name`, y.id)) for (const d of account(e.id).discounts) if (d.amount && !d.offset) rows.push([e.name, e.grade, d.name, d.amount]);
     return { columns: [['Name'], ['Grade level'], ['Discount'], ['Amount', 'm']], rows, total: true, empty: 'No discounts have been given yet.' }; }],
 };
 def('reports.menu', null, ({ user }) => (['teacher', 'parent'].includes(user.role) ? [] : Object.entries(REPORTS).filter(([, r]) => has(user, r[0])).map(([id, r]) => ({ id, title: r[1], about: r[2], filters: r[4] || [], money: r[0] === 'reports.finance' }))));
@@ -657,7 +660,7 @@ def('years.save', 'settings.manage', ({ user }, a) => {
   if (old) { if (r.terms !== old.terms) need(!one('SELECT 1 ok FROM term_grades t JOIN enrollments e ON e.id=t.enrollment_id WHERE e.sy_id=?', old.id), 'The number of terms cannot be changed because grades were already approved this school year.'); update('school_years', old.id, r); }
   else { const from = currentSY(); if (a.grading === 'school' && from?.own_table) Object.assign(r, { own_table: from.own_table, use_own: 1 }); const id = insert('school_years', { ...r, is_current: 0 });
     if (from && bool(a.copy)) { const shift = Number(r.start_date.slice(0, 4)) - Number(from.start_date.slice(0, 4)); const move = (d) => { const [Y, M, D] = d.split('-').map(Number); const last = new Date(Date.UTC(Y + shift, M, 0)).getUTCDate(); return `${Y + shift}-${String(M).padStart(2, '0')}-${String(Math.min(D, last)).padStart(2, '0')}`; };
-      run('INSERT INTO fees (sy_id,grade_level_id,name,category,amount,automatic,at_enrollment,active) SELECT ?,grade_level_id,name,category,amount,automatic,at_enrollment,1 FROM fees WHERE sy_id=? AND active=1', id, from.id);
+      run('INSERT INTO fees (sy_id,grade_level_id,name,category,amount,automatic,at_enrollment,from_tuition,active) SELECT ?,grade_level_id,name,category,amount,automatic,at_enrollment,from_tuition,1 FROM fees WHERE sy_id=? AND active=1', id, from.id);
       for (const p of all('SELECT * FROM plans WHERE sy_id=? AND active=1', from.id)) insert('plans', { sy_id: id, name: p.name, schedule: JSON.stringify(JSON.parse(p.schedule).map((s) => ({ ...s, date: move(s.date) }))) });
       run('INSERT INTO sections (sy_id,grade_level_id,name,room,capacity) SELECT ?,grade_level_id,name,room,capacity FROM sections WHERE sy_id=?', id, from.id); } }
   log(user, `Saved school year ${r.name}`); return { ok: true };

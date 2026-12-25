@@ -122,6 +122,13 @@ function open() {
   addAttendance();
   addTransmutation();
   addPurpose();
+  addPartOfTuition();
+}
+// Version 1.5: a fee such as registration can be part of the tuition instead of an extra charge.
+function addPartOfTuition() {
+  if (db.prepare('PRAGMA table_info(charges)').all().some((c) => c.name === 'from_tuition')) return;
+  if (db.prepare('SELECT COUNT(*) n FROM users').get().n) backup('before-update');
+  tx(() => db.exec('ALTER TABLE fees ADD COLUMN from_tuition INTEGER NOT NULL DEFAULT 0; ALTER TABLE charges ADD COLUMN from_tuition INTEGER NOT NULL DEFAULT 0;'));
 }
 // Version 1.4: fees paid in full upon enrollment, and what each payment was for.
 function addPurpose() {

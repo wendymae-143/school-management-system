@@ -15,13 +15,21 @@ function account(enrollmentId, asOf = today()) {
 
   // Discounts are worked out from the current charges and can never be more than what they apply to.
   let leftAll = total; let leftTuition = tuition;
+  // Fees that are part of the tuition: the family pays them separately, and the same amount is taken off the tuition.
+  const offsets = [];
+  for (const c of live.filter((x) => x.from_tuition && x.category !== 'Tuition')) {
+    const amount = Math.min(c.amount, leftTuition); if (amount <= 0) continue;
+    offsets.push({ offset: true, charge_id: c.id, name: `${c.name}, taken off tuition`, kind: 'amount', amount, created_at: c.created_at }); leftAll -= amount; leftTuition -= amount;
+  }
+  const realTotal = leftAll;
   for (const d of discounts) {
     if (d.voided_at) { d.amount = 0; continue; }
-    const base = d.applies_to === 'tuition' ? tuition : total;
+    const base = d.applies_to === 'tuition' ? tuition : realTotal;
     const room = d.applies_to === 'tuition' ? Math.min(leftTuition, leftAll) : leftAll;
     d.amount = Math.max(0, Math.min(room, d.kind === 'percent' ? Math.round((base * d.value) / 10000) : d.value));
     leftAll -= d.amount; if (d.applies_to === 'tuition') leftTuition -= d.amount;
   }
+  const given = sum(discounts); discounts.unshift(...offsets);
   const discount = sum(discounts); const net = total - discount;
   const paid = sum(payments.filter((p) => !p.voided_at));
 
@@ -59,7 +67,7 @@ function account(enrollmentId, asOf = today()) {
   const owed = (test) => lines.filter(test).reduce((t, l) => t + l.amount - l.paid, 0);
   const next = lines.find((l) => l.paid < l.amount && l.date > asOf);
   delete e.schedule;
-  return { enrollment: e, charges, discounts, payments, schedule: lines, total, discount, net, paid, balance: net - paid,
+  return { enrollment: e, charges, discounts, payments, schedule: lines, total, discount, given, net, paid, balance: net - paid,
     due_now: owed((l) => l.date <= asOf), overdue: owed((l) => l.date < asOf), next_due: next ? { date: next.date, amount: next.amount - next.paid, label: next.label } : null };
 }
 

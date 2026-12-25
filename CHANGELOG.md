@@ -1,5 +1,11 @@
 # Changes
 
+## 1.5.0 (2026-12-25)
+
+- A fee such as registration can be separate (added to the total) or part of the tuition (taken off the tuition)
+- This can also be changed for a charge already on a student's account
+- New kind of fee: Registration
+
 ## 1.4.0 (2026-12-25)
 
 - A payment made on the day a separate fee is due, such as registration, now counts for that fee first

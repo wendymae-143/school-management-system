@@ -14,6 +14,8 @@ export const lines = (t) => String(t || '').split('\n').map((x) => x.trim()).fil
 
 export const money = (c) => (c < 0 ? '-' : '') + '₱' + (Math.abs(c || 0) / 100).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const plain = (c) => (c / 100).toFixed(2);
+// What a student is charged at enrollment: fees that are part of the tuition do not add to the total.
+export function feeTotal(list) { const l = list.filter((f) => f.active && f.automatic); const sum = (x) => x.reduce((t, f) => t + f.amount, 0); const inside = Math.min(sum(l.filter((f) => f.from_tuition)), sum(l.filter((f) => f.category === 'Tuition'))); return { inside, total: sum(l) - inside }; }
 export const day = (d, short) => { if (!d) return ''; const [y, m, dd] = d.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString('en-US', { year: 'numeric', month: short ? 'short' : 'long', day: 'numeric' }); };
 export const monthName = (m, short) => { const [y, n] = m.split('-').map(Number); return new Date(y, n - 1, 1).toLocaleDateString('en-US', short ? { month: 'short' } : { month: 'long', year: 'numeric' }); };
 export const age = (b) => { const [y, m, d] = b.split('-').map(Number); const [Y, M, D] = S.today.split('-').map(Number); return Y - y - (M < m || (M === m && D < d) ? 1 : 0); };
