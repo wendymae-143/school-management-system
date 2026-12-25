@@ -125,6 +125,26 @@ function open() {
   addPartOfTuition();
   addAutoBills();
   addConduct();
+  addPeriods();
+}
+// Version 1.8: any number of grading periods (1 to 6) with the school's own name for them, and one or three exams per period.
+// The old table only allowed 3 or 4, so it is copied into a new one. Foreign keys are off only while the copy is made.
+function addPeriods() {
+  if (db.prepare('PRAGMA table_info(school_years)').all().some((c) => c.name === 'period_name')) return;
+  if (db.prepare('SELECT COUNT(*) n FROM users').get().n) backup('before-update');
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    tx(() => {
+      db.exec(`CREATE TABLE school_years_new (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+        terms INTEGER NOT NULL DEFAULT 3 CHECK (terms BETWEEN 1 AND 6), grading TEXT NOT NULL DEFAULT 'adjusted' CHECK (grading IN ('adjusted','zero')), is_current INTEGER NOT NULL DEFAULT 0,
+        term_ends TEXT, class_days INTEGER NOT NULL DEFAULT 201, att_weight INTEGER NOT NULL DEFAULT 0, late_credit INTEGER NOT NULL DEFAULT 100, own_table TEXT, use_own INTEGER NOT NULL DEFAULT 0,
+        period_name TEXT NOT NULL DEFAULT 'Term', exam_style TEXT NOT NULL DEFAULT 'three' CHECK (exam_style IN ('three','one')));
+        INSERT INTO school_years_new (id,name,start_date,end_date,terms,grading,is_current,term_ends,class_days,att_weight,late_credit,own_table,use_own,period_name)
+          SELECT id,name,start_date,end_date,terms,grading,is_current,term_ends,class_days,att_weight,late_credit,own_table,use_own, CASE terms WHEN 4 THEN 'Quarter' ELSE 'Term' END FROM school_years;
+        DROP TABLE school_years; ALTER TABLE school_years_new RENAME TO school_years;`);
+      if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('The school years could not be updated safely.');
+    });
+  } finally { db.exec('PRAGMA foreign_keys = ON'); cache = new Map(); }
 }
 // Version 1.7: conduct grades, given every term by the class adviser.
 function addConduct() {
@@ -169,7 +189,8 @@ function addTransmutation() {
 // Last day of each term except the final one. Dates for June openings follow the DepEd calendar for 2026-2027; the school can change them.
 function usualTermEnds(start, end, terms) {
   const Y = Number(start.slice(0, 4));
-  if (/-0[5-7]-/.test(start)) { const l = terms === 3 ? [`${Y}-09-15`, `${Y}-12-18`] : [`${Y}-08-20`, `${Y}-10-31`, `${Y + 1}-01-15`]; if (l.at(-1) < end) return l; }
+  const usual = { 2: [`${Y}-10-31`], 3: [`${Y}-09-15`, `${Y}-12-18`], 4: [`${Y}-08-20`, `${Y}-10-31`, `${Y + 1}-01-15`] }[terms];
+  if (usual && /-0[5-7]-/.test(start) && usual.at(-1) < end) return usual;
   const a = Date.parse(start); const b = Date.parse(end); return Array.from({ length: terms - 1 }, (_, i) => new Date(a + ((b - a) * (i + 1)) / terms).toISOString().slice(0, 10));
 }
 // Brings a database from the first version up to date. Records are kept, and a backup is saved first.

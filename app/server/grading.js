@@ -61,16 +61,18 @@ function compute(subject, assessments, scores, method, att = null) {
   return { missing, no_attendance: counts && att.score == null, initial, grade: initial == null ? null : convert(initial, method), ww: avg(shown.WW), pt: avg(shown.PT), ex: avg(shown.EX) };
 }
 
+// The name of the exam at the end of a grading period
+const examName = (period = 'Term') => (period === 'Quarter' ? 'Quarterly Exam' : `${period} Exam`);
 // What the class still needs before grades can be sent to the principal
 function setupGaps(subject, assessments) {
   const names = { WW: 'written work', PT: 'performance task' };
   const gaps = parts(subject).filter((p) => p.part !== 'EX' && !assessments.some((a) => a.part === p.part && (!p.domain || a.domain === p.domain)))
     .map((p) => `at least one ${names[p.part]}${p.domain ? ` (${p.domain})` : ''}`);
   if (parts(subject).some((p) => p.part === 'EX')) {
-    for (const [k, n] of [['ST1', 'Summative Test 1'], ['ST2', 'Summative Test 2'], ['TE', 'the Term Exam']]) if (!assessments.some((a) => a.part === k)) gaps.push(n);
+    for (const [k, n] of [...(subject.exam_style === 'one' ? [] : [['ST1', 'Summative Test 1'], ['ST2', 'Summative Test 2']]), ['TE', `the ${examName(subject.period_name)}`]]) if (!assessments.some((a) => a.part === k)) gaps.push(n);
   }
   return gaps;
 }
 const average = (list) => roundHalfUp(list.reduce((a, b) => a + b, 0) / list.length);
 
-module.exports = { PRESETS, tableOf, compute, convert, describe, parts, setupGaps, average, MARKS, PASSING, TABLE };
+module.exports = { examName, PRESETS, tableOf, compute, convert, describe, parts, setupGaps, average, MARKS, PASSING, TABLE };

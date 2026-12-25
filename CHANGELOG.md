@@ -1,5 +1,11 @@
 # Changes
 
+## 1.8.0 (2026-12-26)
+
+- Grading periods for any school: trimester, quarterly, semester, or the school's own number (1 to 6) and name
+- One exam in each grading period, or two summative tests and one exam
+- The grading system can be chosen during the first setup and changed in School settings > Grading, together with transmutation
+
 ## 1.7.0 (2026-12-26)
 
 - Conduct grades: the class adviser grades each student every term, the Principal approves, and they appear on report cards and for parents

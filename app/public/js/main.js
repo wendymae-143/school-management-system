@@ -71,7 +71,7 @@ function signup() {
 function setup() {
   const y = Number(S.today.slice(0, 4)) - (Number(S.today.slice(5, 7)) < 4 ? 1 : 0);
   const f = door(html`<div class="panel"><h1>Set up your school</h1><p class="muted">You only do this once. You can change everything later in School settings.</p><form><p class="error" role="alert"></p><div class="grid">${[
-    { name: 'school_name', label: 'Name of school' }, { name: 'start_year', label: 'School year now', type: 'select', options: [y - 1, y, y + 1].map((n) => [n, `${n}-${n + 1}`]), value: y }, { type: 'heading', label: 'Your Admin account' }, { name: 'full_name', label: 'Your full name', auto: 'name' }, { name: 'username', label: 'Username', auto: 'username', hint: 'Letters and numbers only, with no spaces.' },
+    { name: 'school_name', label: 'Name of school' }, { name: 'start_year', label: 'School year now', type: 'select', options: [y - 1, y, y + 1].map((n) => [n, `${n}-${n + 1}`]), value: y }, { name: 'system', label: 'How many times do you give grades in a year?', type: 'select', options: [['trimester', '3 times: trimester (Term 1 to 3)'], ['quarterly', '4 times: quarterly (Quarter 1 to 4)'], ['semester', '2 times: semester (Semester 1 and 2)']], value: 'trimester', hint: 'You can change this or use your own names later in School settings > Grading.' }, { type: 'heading', label: 'Your Admin account' }, { name: 'full_name', label: 'Your full name', auto: 'name' }, { name: 'username', label: 'Username', auto: 'username', hint: 'Letters and numbers only, with no spaces.' },
     { name: 'password', label: 'Password', type: 'password', w: 3, hint: 'At least 8 characters. Please write it down and keep it safe.' }, { name: 'password2', label: 'Type the password again', type: 'password', w: 3 }, { name: 'sample', label: 'Add made-up students and payments so we can practice first', type: 'checkbox', value: true, hint: 'You can clear all of these with one button when you are ready to use the system for real.' }].map(field)}</div><button class="btn main" type="submit">Start using the system</button></form></div>`, true);
   wireForm(f, async (v) => { await api('app.setup', v); await refresh(); go('#/home'); toast('Your school is ready'); });
 }
@@ -93,6 +93,7 @@ async function route() {
     if (!path[0]) { await landing(); return scrollTo({ top: 0, behavior: 'instant' }); }
     if (path[0] === 'login') return login(); if (path[0] === 'signup') return signup();
     if (!S.user) { location.hash = '#/login'; return; }
+    try { Object.assign(S, await api('app.now')); } catch (e) { if (!S.user) return; throw e; }
     const page = PAGES[path[0]] || (() => { location.hash = '#/home'; });
     const keep = app.querySelector('.shell .side')?.scrollTop || 0; const y = route.last === path[0] + path[1] ? scrollY : 0; route.last = path[0] + path[1];
     const node = document.createElement('div');

@@ -16,6 +16,8 @@ const sy = (id) => { const y = id ? one('SELECT * FROM school_years WHERE id=?',
 const NAME = "s.last_name || ', ' || s.first_name || COALESCE(' ' || NULLIF(s.suffix,''),'') || COALESCE(' ' || substr(NULLIF(s.middle_name,''),1,1) || '.','')";
 const BYNAME = 's.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE';
 const get = (table, id, what) => { const r = one(`SELECT * FROM ${table} WHERE id=?`, Number(id) || 0); need(r, `${what} was not found. It may have been removed.`, 404); return r; };
+const per = (y) => y?.period_name || currentSY()?.period_name || 'Term'; // what this school calls a grading period
+const SYSTEMS = { trimester: [3, 'Term', 'three'], quarterly: [4, 'Quarter', 'one'], semester: [2, 'Semester', 'one'] };
 const bool = (v) => (v === true || v === 1 || v === '1' || v === 'on' ? 1 : 0);
 
 // ===== School page, setup, log in, sign up =====
@@ -23,11 +25,14 @@ const PUBLIC_KEYS = ['school_name', 'tagline', 'about', 'address', 'phone', 'ema
 const school = () => Object.fromEntries(PUBLIC_KEYS.map((k) => [k, C.getSetting(k)]));
 const isSetUp = () => Boolean(one("SELECT 1 ok FROM users WHERE role='admin'"));
 
+const me = (user) => ({ id: user.id, full_name: user.full_name, role: user.role, must_change: user.must_change, perms: [...user.perms],
+  teaches: Boolean(one('SELECT 1 ok FROM sections x LEFT JOIN classes c ON c.section_id=x.id WHERE x.adviser_id=? OR c.teacher_id=?', user.id, user.id)),
+  advises: all('SELECT x.id, x.name, g.name grade FROM sections x JOIN grade_levels g ON g.id=x.grade_level_id JOIN school_years y ON y.id=x.sy_id WHERE y.is_current=1 AND x.adviser_id=? ORDER BY g.sort, x.name', user.id) });
+// A small check on every page, so that a change of role, adviser, school year or grading period reaches everyone right away
+def('app.now', null, ({ user }) => ({ user: me(user), sy: currentSY(), today: today(), practice: C.getSetting('practice') === '1' }));
 def('app.start', 'public', ({ user }) => ({
   ready: isSetUp(), school: { ...school(), sy_name: currentSY()?.name || '' }, roles: A.ROLES, practice: C.getSetting('practice') === '1', today: today(),
-  user: user && { id: user.id, full_name: user.full_name, role: user.role, must_change: user.must_change, perms: [...user.perms],
-    teaches: Boolean(one('SELECT 1 ok FROM sections x LEFT JOIN classes c ON c.section_id=x.id WHERE x.adviser_id=? OR c.teacher_id=?', user.id, user.id)),
-    advises: all('SELECT x.id, x.name, g.name grade FROM sections x JOIN grade_levels g ON g.id=x.grade_level_id JOIN school_years y ON y.id=x.sy_id WHERE y.is_current=1 AND x.adviser_id=? ORDER BY g.sort, x.name', user.id) },
+  user: user && me(user),
   school_years: user ? all('SELECT * FROM school_years ORDER BY name DESC') : [], sy: user ? currentSY() : null,
   grades: all('SELECT id,name,grading FROM grade_levels ORDER BY sort'),
   marks: G.MARKS,
@@ -42,7 +47,7 @@ def('app.setup', 'public', ({ local, ctx }, a) => {
   const username = A.usernameRule(a.username); A.passwordRule(a.password, username);
   need(a.password === a.password2, 'The two passwords are not the same. Please type them again.');
   const y = whole(a.start_year, 'School year', 2020, 2100);
-  require('./starter').starter({ name, y });
+  const how = a.system ? SYSTEMS[pick(a.system, Object.keys(SYSTEMS), 'Grading periods')] : null; require('./starter').starter({ name, y, ...(how ? { terms: how[0], period_name: how[1], exam_style: how[2] } : {}) });
   const id = insert('users', { full_name: full, username, role: 'admin', status: 'active', ...A.makePassword(a.password), created_at: now() });
   if (bool(a.sample)) require('./sample').load(id);
   log({ id, full_name: full }, 'Set up the system');
@@ -312,7 +317,7 @@ def('classes.save', 'sections.manage', ({ user }, a) => {
 });
 
 // ===== Entering and approving grades =====
-const CLASS = `SELECT c.*, j.name subject, j.ww, j.pt, j.ex, j.by_domain, x.name section, x.adviser_id, x.sy_id, x.grade_level_id, g.name grade, g.grading, u.full_name teacher, y.terms, CASE WHEN y.use_own=1 THEN y.own_table ELSE y.grading END method, y.use_own, y.name sy, y.start_date, y.end_date, y.term_ends, y.att_weight, y.late_credit
+const CLASS = `SELECT c.*, j.name subject, j.ww, j.pt, j.ex, j.by_domain, x.name section, x.adviser_id, x.sy_id, x.grade_level_id, g.name grade, g.grading, u.full_name teacher, y.terms, CASE WHEN y.use_own=1 THEN y.own_table ELSE y.grading END method, y.use_own, y.name sy, y.start_date, y.end_date, y.term_ends, y.att_weight, y.late_credit, y.period_name, y.exam_style
   FROM classes c JOIN subjects j ON j.id=c.subject_id JOIN sections x ON x.id=c.section_id JOIN grade_levels g ON g.id=x.grade_level_id JOIN school_years y ON y.id=x.sy_id LEFT JOIN users u ON u.id=c.teacher_id`;
 function openClass(user, id, edit) {
   const c = one(CLASS + ' WHERE c.id=?', Number(id) || 0); need(c, 'The class was not found.', 404);
@@ -322,7 +327,7 @@ function openClass(user, id, edit) {
 }
 const sub = (classId, term) => one('SELECT * FROM submissions WHERE class_id=? AND term=?', classId, term);
 const editable = (s) => !s || s.status === 'returned';
-const termOf = (c, t) => whole(t, 'Term', 1, c.terms);
+const termOf = (c, t) => whole(t, 'Grading period', 1, c.terms);
 def('classes.mine', 'grades.encode', ({ user }) => all(CLASS + ' WHERE x.sy_id=? AND j.active=1 AND ((c.teacher_id=? AND ' + A.CAN_OPEN + ') OR ?=1) ORDER BY g.sort, x.name, j.sort', sy().id, user.id, user.role === 'admin' ? 1 : 0).map((c) => ({
   id: c.id, grade_level_id: c.grade_level_id, subject: c.subject, section: c.section, section_id: c.section_id, grade: c.grade, schedule: c.schedule, teacher: c.teacher, terms: c.terms,
   students: one("SELECT COUNT(*) n FROM enrollments WHERE section_id=? AND status='enrolled'", c.section_id).n, status: Array.from({ length: c.terms }, (_, i) => sub(c.id, i + 1)?.status || (one('SELECT 1 ok FROM assessments WHERE class_id=? AND term=?', c.id, i + 1) || one('SELECT 1 ok FROM letter_marks WHERE class_id=? AND term=?', c.id, i + 1) ? 'started' : 'none')) })));
@@ -347,28 +352,30 @@ function sheet(c, term) {
 def('classes.open', ['grades.encode', 'grades.approve'], ({ user }, a) => {
   const c = openClass(user, a.id); const term = termOf(c, a.term || 1); const s = sub(c.id, term);
   const { list, rows } = sheet(c, term);
-  return { ...c, method: c.use_own ? 'school' : c.method, table: c.grading === 'number' ? G.tableOf(c.method) : null, kinds: KINDS, term, submission: s || null, can_edit: c.can_edit && editable(s), assessments: list, rows, parts: G.parts(c), gaps: c.grading === 'number' ? G.setupGaps(c, list) : [] };
+  return { ...c, method: c.use_own ? 'school' : c.method, table: c.grading === 'number' ? G.tableOf(c.method) : null, kinds: KINDS, exam_name: G.examName(c.period_name), term, submission: s || null, can_edit: c.can_edit && editable(s), assessments: list, rows, parts: G.parts(c), gaps: c.grading === 'number' ? G.setupGaps(c, list) : [] };
 });
 const forEdit = (user, id, term) => { const c = openClass(user, id, true); termOf(c, term); need(editable(sub(c.id, term)), 'These grades were already sent to the Principal, so they are locked.'); return c; };
 // The kinds of activities teachers can record, and which part of the grade each one belongs to
 const KINDS = { WW: ['Quiz', 'Assignment', 'Seatwork', 'Essay', 'Recitation or oral work', 'Other written work'], PT: ['Project', 'Performance', 'Group activity', 'Experiment', 'Portfolio', 'Other performance task'] };
 const PART_NAMES = { WW: 'Written work', PT: 'Performance task', ST1: 'Summative Test 1', ST2: 'Summative Test 2', TE: 'Term Exam' };
+const partName = (c, part) => (part === 'TE' ? G.examName(c.period_name) : PART_NAMES[part]);
 def('assessments.save', 'grades.encode', ({ user }, a) => {
   const old = a.id ? get('assessments', a.id, 'The activity') : null; const c = forEdit(user, old?.class_id ?? a.class_id, old?.term ?? a.term); need(c.grading === 'number', 'This grade level uses letters, not scores.');
   const kindOf = (k) => Object.keys(KINDS).find((p) => KINDS[p].includes(k)); let part = old?.part ?? null; let kind = old?.kind ?? null;
   if (a.kind && kindOf(a.kind) && (!old || KINDS[old.part])) { kind = a.kind; part = kindOf(kind); } else if (!old) { part = pick(a.part || a.kind, Object.keys(PART_NAMES), 'Type of activity'); kind = part === 'WW' ? 'Other written work' : part === 'PT' ? 'Other performance task' : null; }
-  const termNo = old?.term ?? Number(a.term); const named = kind?.startsWith('Other') ? PART_NAMES[part] : kind; const autoName = () => { if (!KINDS[part]) return PART_NAMES[part]; for (let i = 1; ; i++) if (!one('SELECT 1 ok FROM assessments WHERE class_id=? AND term=? AND title=? COLLATE NOCASE AND id<>?', c.id, termNo, `${named} ${i}`, old?.id ?? 0)) return `${named} ${i}`; }; const max = Number(a.max_score); need(max > 0 && max <= 1000, 'Please type the highest possible score, for example 20.');
+  const termNo = old?.term ?? Number(a.term); const named = kind?.startsWith('Other') ? PART_NAMES[part] : kind; const autoName = () => { if (!KINDS[part]) return partName(c, part); for (let i = 1; ; i++) if (!one('SELECT 1 ok FROM assessments WHERE class_id=? AND term=? AND title=? COLLATE NOCASE AND id<>?', c.id, termNo, `${named} ${i}`, old?.id ?? 0)) return `${named} ${i}`; }; const max = Number(a.max_score); need(max > 0 && max <= 1000, 'Please type the highest possible score, for example 20.');
   const domains = { WW: ['Cognitive', 'Affective'], PT: ['Cognitive', 'Affective', 'Behavioral'] }[part];
   const r = { part, kind, title: text(a.title, 'Name of activity', { max: 60 }) || autoName(), max_score: max, given_on: date(a.given_on, 'Date given', false), domain: c.by_domain && domains ? pick(a.domain, domains, 'Domain') : null };
   if (old) { const top = one('SELECT MAX(score) n FROM scores WHERE assessment_id=?', old.id).n; need(top == null || top <= max, `A student already has a score of ${top}. The highest possible score cannot be lower than that.`); update('assessments', old.id, r); return { id: old.id }; }
-  if (part.startsWith('ST') || part === 'TE') need(!one('SELECT 1 ok FROM assessments WHERE class_id=? AND term=? AND part=?', c.id, Number(a.term), part), `${PART_NAMES[part]} is already in this class record.`);
+  need(c.exam_style !== 'one' || !part.startsWith('ST'), 'This school uses one exam in each grading period.');
+  if (part.startsWith('ST') || part === 'TE') need(!one('SELECT 1 ok FROM assessments WHERE class_id=? AND term=? AND part=?', c.id, Number(a.term), part), `${partName(c, part)} is already in this class record.`);
   return { id: insert('assessments', { ...r, class_id: c.id, term: termNo }) };
 });
 def('assessments.usual', 'grades.encode', ({ user }, a) => {
   const c = forEdit(user, a.class_id, a.term); need(c.grading === 'number' && !one('SELECT 1 ok FROM assessments WHERE class_id=? AND term=?', c.id, Number(a.term)), 'This class record already has activities.');
   const list = c.by_domain ? [['WW', 'Quiz 1', 20, 'Cognitive'], ['WW', 'Essay 1', 20, 'Affective'], ['WW', 'Assignment 1', 20, 'Cognitive'], ['PT', 'Project 1', 50, 'Cognitive'], ['PT', 'Performance 1', 50, 'Affective'], ['PT', 'Performance 2', 50, 'Behavioral']]
     : [['WW', 'Quiz 1', 20], ['WW', 'Quiz 2', 20], ['WW', 'Assignment 1', 20], ['PT', 'Project 1', 50], ['PT', 'Performance 1', 50]];
-  if ((c.by_domain ? 30 : c.ex) > 0) list.push(['ST1', 'Summative Test 1', 30], ['ST2', 'Summative Test 2', 30], ['TE', 'Term Exam', 40]);
+  if ((c.by_domain ? 30 : c.ex) > 0) list.push(...(c.exam_style === 'one' ? [] : [['ST1', 'Summative Test 1', 30], ['ST2', 'Summative Test 2', 30]]), ['TE', G.examName(c.period_name), 40]);
   for (const [part, title, max_score, domain] of list) insert('assessments', { class_id: c.id, term: Number(a.term), part, title, max_score, domain, kind: KINDS[part] ? title.replace(/ \d+$/, '') : null }); return { ok: true };
 });
 def('assessments.remove', 'grades.encode', ({ user }, a) => { const q = get('assessments', a.id, 'The activity'); forEdit(user, q.class_id, q.term); run('DELETE FROM assessments WHERE id=?', q.id); return { ok: true }; });
@@ -395,15 +402,15 @@ def('grades.submit', 'grades.encode', ({ user }, a) => {
   if (c.grading === 'number') {
     const gaps = G.setupGaps(c, list); need(!gaps.length, `Please add ${gaps.join(', ')} before sending.`);
     const short = todo.filter((r) => r.result.missing || r.result.grade == null); need(!short.length, `Some scores are still blank for ${short.length} student(s): ${short.slice(0, 4).map((r) => r.name).join('; ')}${short.length > 4 ? '; and others' : ''}. Type 0 if not submitted, or E if excused.`);
-    const noAtt = todo.filter((r) => r.result.no_attendance); need(!noAtt.length, `Attendance counts in the grade, but there is no attendance for Term ${term} yet for ${noAtt.length} student(s): ${noAtt.slice(0, 4).map((r) => r.name).join('; ')}. The class adviser should record it first.`);
+    const noAtt = todo.filter((r) => r.result.no_attendance); need(!noAtt.length, `Attendance counts in the grade, but there is no attendance for ${per(c)} ${term} yet for ${noAtt.length} student(s): ${noAtt.slice(0, 4).map((r) => r.name).join('; ')}. The class adviser should record it first.`);
   } else { const short = todo.filter((r) => !r.mark); need(!short.length, `${short.length} student(s) have no mark yet: ${short.slice(0, 4).map((r) => r.name).join('; ')}.`); }
   run("INSERT INTO submissions (class_id,term,status,submitted_at,submitted_by) VALUES (?,?,'submitted',?,?) ON CONFLICT(class_id,term) DO UPDATE SET status='submitted', submitted_at=excluded.submitted_at, submitted_by=excluded.submitted_by, note=NULL", c.id, term, now(), user.id);
-  log(user, `Sent Term ${term} grades for approval: ${c.subject}, ${c.grade} - ${c.section}`); return { ok: true };
+  log(user, `Sent ${per(c)} ${term} grades for approval: ${c.subject}, ${c.grade} - ${c.section}`); return { ok: true };
 });
 def('grades.queue', 'grades.approve', () => all(`SELECT b.class_id, b.term, b.status, b.submitted_at, j.name subject, x.name section, g.name grade, u.full_name teacher FROM submissions b JOIN classes c ON c.id=b.class_id JOIN subjects j ON j.id=c.subject_id JOIN sections x ON x.id=c.section_id
   JOIN grade_levels g ON g.id=x.grade_level_id LEFT JOIN users u ON u.id=b.submitted_by WHERE x.sy_id=? ORDER BY b.status='submitted' DESC, b.term DESC, g.sort, x.name, j.sort`, sy().id).map((r) => ({ ...r, link: `#/class/${r.class_id}/${r.term}` })).concat(all(`SELECT b.section_id, b.term, b.status, b.submitted_at, 'Conduct' subject, x.name section, g.name grade, u.full_name teacher FROM conduct_status b JOIN sections x ON x.id=b.section_id JOIN grade_levels g ON g.id=x.grade_level_id LEFT JOIN users u ON u.id=b.submitted_by WHERE x.sy_id=? ORDER BY b.term DESC, g.sort, x.name`, sy().id).map((r) => ({ ...r, link: `#/conduct/${r.section_id}/${r.term}` }))));
 def('grades.decide', 'grades.approve', ({ user }, a) => {
-  const c = one(CLASS + ' WHERE c.id=?', Number(a.class_id) || 0); need(c, 'The class was not found.', 404); const term = termOf(c, a.term); const s = sub(c.id, term); const what = `Term ${term} grades: ${c.subject}, ${c.grade} - ${c.section}`;
+  const c = one(CLASS + ' WHERE c.id=?', Number(a.class_id) || 0); need(c, 'The class was not found.', 404); const term = termOf(c, a.term); const s = sub(c.id, term); const what = `${per(c)} ${term} grades: ${c.subject}, ${c.grade} - ${c.section}`;
   if (a.decision === 'approve') {
     need(s?.status === 'submitted', 'These grades are not waiting for approval.');
     for (const r of sheet(c, term).rows) if (r.from_other == null) {
@@ -426,7 +433,7 @@ const conductItems = () => all('SELECT id,name FROM conduct_items WHERE active=1
 function conductSection(user, id, term, edit) {
   const mine = has(user, 'conduct.encode'); need(mine || !edit, 'You do not have permission to enter conduct grades.', 403);
   const { list, x } = attSection(mine && !has(user, 'grades.approve') ? user : { ...user, role: user.role === 'teacher' ? 'teacher' : 'staff' }, id); if (!x) return { list, x };
-  const t = whole(term || 1, 'Term', 1, sy().terms); const st = one('SELECT * FROM conduct_status WHERE section_id=? AND term=?', x.id, t); const open = mine && (!st || st.status === 'returned');
+  const t = whole(term || 1, 'Grading period', 1, sy().terms); const st = one('SELECT * FROM conduct_status WHERE section_id=? AND term=?', x.id, t); const open = mine && (!st || st.status === 'returned');
   need(!edit || open, 'These conduct grades were already sent to the Principal, so they are locked.'); return { list, x, t, st, open };
 }
 const checkMark = (v) => { const s = conductScale(); if (s.type === 'number') { const n = Number(v); need(String(v).trim() !== '' && Number.isInteger(n) && n >= 0 && n <= 100, 'Please type a whole number from 0 to 100.'); return String(n); } return pick(String(v), s.marks.map((m) => m[0]), 'Conduct grade'); };
@@ -443,10 +450,10 @@ def('conduct.fill', 'conduct.encode', ({ user }, a) => { const { x, t } = conduc
 def('conduct.submit', 'conduct.encode', ({ user }, a) => {
   const { x, t } = conductSection(user, a.section_id || -1, a.term, true); const items = conductItems(); const list = roster(x.id); need(list.length, 'This section has no students yet.'); need(items.length, 'There are no conduct items yet. Ask the Admin to add them in School settings.');
   const short = list.filter((s) => items.some((i) => !one('SELECT 1 ok FROM conduct_marks WHERE enrollment_id=? AND item_id=? AND term=?', s.enrollment_id, i.id, t))); need(!short.length, `Conduct is not complete yet for ${short.length} student(s): ${short.slice(0, 4).map((s) => s.name).join('; ')}${short.length > 4 ? '; and others' : ''}.`);
-  run("INSERT INTO conduct_status (section_id,term,status,submitted_at,submitted_by) VALUES (?,?,'submitted',?,?) ON CONFLICT(section_id,term) DO UPDATE SET status='submitted', submitted_at=excluded.submitted_at, submitted_by=excluded.submitted_by, note=NULL", x.id, t, now(), user.id); log(user, `Sent Term ${t} conduct grades for approval: ${x.grade} - ${x.name}`); return { ok: true };
+  run("INSERT INTO conduct_status (section_id,term,status,submitted_at,submitted_by) VALUES (?,?,'submitted',?,?) ON CONFLICT(section_id,term) DO UPDATE SET status='submitted', submitted_at=excluded.submitted_at, submitted_by=excluded.submitted_by, note=NULL", x.id, t, now(), user.id); log(user, `Sent ${per()} ${t} conduct grades for approval: ${x.grade} - ${x.name}`); return { ok: true };
 });
 def('conduct.decide', 'grades.approve', ({ user }, a) => {
-  const { x, t, st } = conductSection(user, a.section_id || -1, a.term); const what = `Term ${t} conduct grades: ${x.grade} - ${x.name}`; const ids = roster(x.id).map((s) => s.enrollment_id);
+  const { x, t, st } = conductSection(user, a.section_id || -1, a.term); const what = `${per()} ${t} conduct grades: ${x.grade} - ${x.name}`; const ids = roster(x.id).map((s) => s.enrollment_id);
   if (a.decision === 'approve') { need(st?.status === 'submitted', 'These conduct grades are not waiting for approval.'); for (const id of ids) { need(conductItems().every((i) => one('SELECT 1 ok FROM conduct_marks WHERE enrollment_id=? AND item_id=? AND term=?', id, i.id, t)), 'A student or conduct item was added and has no grade yet. Return this to the teacher.'); run('UPDATE conduct_marks SET approved=1 WHERE enrollment_id=? AND term=?', id, t); }
     run("UPDATE conduct_status SET status='approved', decided_at=?, decided_by=?, note=NULL WHERE section_id=? AND term=?", now(), user.id, x.id, t); log(user, 'Approved ' + what); }
   else { need(st && st.status !== 'returned', 'These conduct grades are already with the teacher.'); const note = text(a.note, 'What should be corrected', { required: true, max: 500 }); for (const id of ids) run('UPDATE conduct_marks SET approved=0 WHERE enrollment_id=? AND term=?', id, t); run("UPDATE conduct_status SET status='returned', decided_at=?, decided_by=?, note=? WHERE section_id=? AND term=?", now(), user.id, note, x.id, t); log(user, `Returned for correction ${what}`); }
@@ -463,7 +470,7 @@ def('conduct.setsetup', 'settings.manage', ({ user }, a) => {
 
 // ===== Report card =====
 function reportCard(enrollmentId) {
-  const e = one(`SELECT e.*, s.lrn, s.student_no, s.sex, s.birthdate, ${NAME} name, y.name sy, y.terms, y.start_date, y.end_date, y.class_days, g.name grade, g.grading, x.name section, u.full_name adviser FROM enrollments e JOIN students s ON s.id=e.student_id JOIN school_years y ON y.id=e.sy_id
+  const e = one(`SELECT e.*, s.lrn, s.student_no, s.sex, s.birthdate, ${NAME} name, y.name sy, y.terms, y.period_name, y.start_date, y.end_date, y.class_days, g.name grade, g.grading, x.name section, u.full_name adviser FROM enrollments e JOIN students s ON s.id=e.student_id JOIN school_years y ON y.id=e.sy_id
     JOIN grade_levels g ON g.id=e.grade_level_id LEFT JOIN sections x ON x.id=e.section_id LEFT JOIN users u ON u.id=x.adviser_id WHERE e.id=?`, enrollmentId);
   const got = all('SELECT * FROM term_grades WHERE enrollment_id=?', e.id);
   const subjects = all('SELECT id,name,active FROM subjects WHERE grade_level_id=? ORDER BY sort', e.grade_level_id).filter((j) => j.active || got.some((t) => t.subject_id === j.id));
@@ -645,13 +652,13 @@ const REPORTS = {
   masterlist: ['reports.view', 'List of enrolled students', 'All confirmed students with their contact person', (a, y) => ({ columns: [['Student no.'], ['LRN'], ['Name'], ['Sex'], ['Grade level'], ['Section'], ['Contact person'], ['Contact number']],
     rows: all(`SELECT s.student_no a, COALESCE(s.lrn,'') b, ${NAME} c, CASE s.sex WHEN 'M' THEN 'Boy' ELSE 'Girl' END d, g.name f, COALESCE(x.name,'') h, s.guardian_name i, s.guardian_phone j FROM enrollments e JOIN students s ON s.id=e.student_id JOIN grade_levels g ON g.id=e.grade_level_id LEFT JOIN sections x ON x.id=e.section_id
       WHERE e.sy_id=? AND e.status='enrolled' ${a.grade ? 'AND g.id=?' : ''} ORDER BY g.sort, x.name, ${BYNAME}`, ...[y.id, ...(a.grade ? [Number(a.grade)] : [])]).map(Object.values) }), ['grade']],
-  grades: ['grades.view', 'Grades of a section', 'Approved grades in every subject, for one term or the final grade', (a) => {
+  grades: ['grades.view', 'Grades of a section', 'Approved grades in every subject, for one grading period or the final grade', (a) => {
     need(a.section, 'There are no sections yet for this school year. Create one first.'); const x = get('sections', a.section, 'The section'); const cards = roster(x.id).map((r) => reportCard(r.enrollment_id)); const t = a.term === 'final' ? null : Number(a.term || 1); const subj = cards[0]?.lines.map((l) => l.subject) || [];
-    return { subtitle: `${cards[0]?.grade || ''} - ${x.name}, ${t ? 'Term ' + t : 'Final grades'}`, columns: [['Name'], ...subj.map((s) => [s, 'n']), ...(t ? [] : [['General average', 'n'], ['Result']])], rows: cards.map((c) => [c.name, ...c.lines.map((l) => (t ? l.terms[t - 1] : l.final) ?? ''), ...(t ? [] : [c.average ?? '', c.result ?? 'Not complete'])]) }; }, ['section', 'term']],
+    return { subtitle: `${cards[0]?.grade || ''} - ${x.name}, ${t ? `${per()} ${t}` : 'Final grades'}`, columns: [['Name'], ...subj.map((s) => [s, 'n']), ...(t ? [] : [['General average', 'n'], ['Result']])], rows: cards.map((c) => [c.name, ...c.lines.map((l) => (t ? l.terms[t - 1] : l.final) ?? ''), ...(t ? [] : [c.average ?? '', c.result ?? 'Not complete'])]) }; }, ['section', 'term']],
   attendance: ['grades.view', 'Attendance of a section', 'Days present, late and absent for each student', (a, y) => { need(a.section, 'There are no sections yet for this school year. Create one first.'); const x = get('sections', a.section, 'The section'); const t = a.term === 'final' ? 0 : Number(a.term || 1); const yy = sy(x.sy_id); const [from, to] = t ? T.termRange(yy, t) : [yy.start_date, yy.end_date];
-    return { subtitle: `${one('SELECT name FROM grade_levels WHERE id=?', x.grade_level_id).name} - ${x.name}, ${t ? 'Term ' + t : 'Whole school year'}`, columns: [['Name'], ['Days recorded', 'n'], ['Present', 'n'], ['Late', 'n'], ['Absent', 'n'], ['Attendance rate', 'n']], rows: roster(x.id).map((r) => { const c = T.count(r.enrollment_id, from, to); return [r.name, c.days, c.attended - c.late, c.late, c.absent, c.rate == null ? '' : c.rate.toFixed(1) + '%']; }), empty: 'This section has no students yet.' }; }, ['section', 'term']],
+    return { subtitle: `${one('SELECT name FROM grade_levels WHERE id=?', x.grade_level_id).name} - ${x.name}, ${t ? `${per()} ${t}` : 'Whole school year'}`, columns: [['Name'], ['Days recorded', 'n'], ['Present', 'n'], ['Late', 'n'], ['Absent', 'n'], ['Attendance rate', 'n']], rows: roster(x.id).map((r) => { const c = T.count(r.enrollment_id, from, to); return [r.name, c.days, c.attended - c.late, c.late, c.absent, c.rate == null ? '' : c.rate.toFixed(1) + '%']; }), empty: 'This section has no students yet.' }; }, ['section', 'term']],
   honors: ['grades.view', 'Academic Excellence Award', 'General average of 90 or higher with no final grade below 80, listed by name', (a, y) => { const l = all(`SELECT e.id FROM enrollments e JOIN grade_levels g ON g.id=e.grade_level_id JOIN students s ON s.id=e.student_id WHERE e.sy_id=? AND e.status='enrolled' AND g.grading='number' ORDER BY g.sort, ${BYNAME}`, y.id).map((e) => reportCard(e.id)).filter((c) => c.honors);
-    return { columns: [['Name'], ['Grade level'], ['Section'], ['General average', 'n']], rows: l.map((c) => [c.name, c.grade, c.section || '', c.average]), empty: 'No student qualifies yet. This list fills in after all terms are approved.' }; }],
+    return { columns: [['Name'], ['Grade level'], ['Section'], ['General average', 'n']], rows: l.map((c) => [c.name, c.grade, c.section || '', c.average]), empty: 'No student qualifies yet. This list fills in after all grading periods are approved.' }; }],
   collections: ['reports.finance', 'Collections', 'Every payment received between two dates', (a) => { const from = date(a.from || today(), 'From'); const to = date(a.to || today(), 'To'); need(from <= to, 'The "From" date must be before the "To" date.');
     const rows = all(`SELECT p.paid_on, p.receipt_no, COALESCE(p.official_no,'') o, ${NAME} name, g.name grade, p.method, COALESCE(u.full_name,'') u, p.amount FROM payments p JOIN enrollments e ON e.id=p.enrollment_id JOIN students s ON s.id=e.student_id JOIN grade_levels g ON g.id=e.grade_level_id LEFT JOIN users u ON u.id=p.received_by WHERE p.voided_at IS NULL AND p.paid_on BETWEEN ? AND ? ORDER BY p.paid_on, p.id`, from, to);
     const by = {}; for (const r of rows) by[r.method] = (by[r.method] || 0) + r.amount; return { from, to, summary: Object.entries(by), columns: [['Date'], ['Receipt no.'], ['Official receipt no.'], ['Student'], ['Grade level'], ['How paid'], ['Received by'], ['Amount', 'm']], rows: rows.map(Object.values), total: true, empty: 'No payments were received on these dates.' }; }, ['from', 'to']],
@@ -716,13 +723,32 @@ def('updates.save', 'settings.manage', ({ user, local }, a) => {
 });
 def('announcements.save', 'settings.manage', ({ user }, a) => { const r = { title: text(a.title, 'Title', { required: true, max: 100 }), body: text(a.body, 'Message', { required: true, max: 1000 }), posted_on: date(a.posted_on || today(), 'Date') }; if (a.id) update('announcements', get('announcements', a.id, 'The announcement').id, r); else insert('announcements', r); log(user, `Posted announcement: ${r.title}`); return { ok: true }; });
 def('announcements.remove', 'settings.manage', (_, a) => { run('DELETE FROM announcements WHERE id=?', Number(a.id)); return { ok: true }; });
+// ----- Grading periods: trimester, quarterly, semester, or the school's own -----
+function readPeriods(a, base) {
+  const r = { terms: whole(a.terms ?? base?.terms ?? 3, 'Number of grading periods', 1, 6), period_name: text(a.period_name ?? base?.period_name ?? 'Term', 'Name of a grading period', { required: true, max: 20 }), exam_style: pick(a.exam_style ?? base?.exam_style ?? 'three', ['three', 'one'], 'Exams') };
+  need(/^[\p{L} .-]+$/u.test(r.period_name), 'The name of a grading period can only have letters, for example Quarter.'); r.period_name = r.period_name[0].toUpperCase() + r.period_name.slice(1); return r;
+}
+function readEnds(a, r, old) {
+  const given = Array.from({ length: r.terms - 1 }, (_, i) => a['t' + (i + 1)]).map((d, i) => (d ? date(d, `Last day of ${r.period_name} ${i + 1}`) : null)); const some = given.some(Boolean); need(!some || given.every(Boolean), 'Please fill in the last day of every grading period, or leave all of them blank.');
+  const fits = (l) => [r.start_date, ...l, r.end_date].every((d, i, all_) => !i || all_[i - 1] < d); if (some) { need(fits(given), 'The last days must be in order, between the first and last day of classes.'); return JSON.stringify(given); }
+  const kept = old && old.terms === r.terms && old.term_ends ? JSON.parse(old.term_ends) : null; return JSON.stringify(kept && fits(kept) && a.t1 === undefined ? kept : C.usualTermEnds(r.start_date, r.end_date, r.terms));
+}
+// Going from more to fewer periods is only possible when the removed ones are still empty.
+function checkFewer(y, terms) {
+  if (terms >= y.terms) return; const used = one(`SELECT MAX(n) n FROM (SELECT MAX(q.term) n FROM assessments q JOIN classes c ON c.id=q.class_id JOIN sections x ON x.id=c.section_id WHERE x.sy_id=?1 UNION ALL SELECT MAX(m.term) FROM letter_marks m JOIN enrollments e ON e.id=m.enrollment_id WHERE e.sy_id=?1
+    UNION ALL SELECT MAX(t.term) FROM term_grades t JOIN enrollments e ON e.id=t.enrollment_id WHERE e.sy_id=?1 UNION ALL SELECT MAX(k.term) FROM conduct_marks k JOIN enrollments e ON e.id=k.enrollment_id WHERE e.sy_id=?1)`, y.id).n || 0;
+  need(used <= terms, `There are already records in ${y.period_name} ${used}, so you cannot have fewer than ${used} grading periods this school year.`);
+}
+const renameExams = (old, r) => { const a = G.examName(old.period_name); const b = G.examName(r.period_name); if (a !== b) run("UPDATE assessments SET title=? WHERE part='TE' AND title=? AND class_id IN (SELECT c.id FROM classes c JOIN sections x ON x.id=c.section_id WHERE x.sy_id=?)", b, a, old.id); };
+def('periods.get', 'settings.manage', () => { const y = sy(); return { sy: y.name, terms: y.terms, period_name: y.period_name, exam_style: y.exam_style, ends: JSON.parse(y.term_ends || '[]'), systems: SYSTEMS, approved: Boolean(one('SELECT 1 ok FROM term_grades t JOIN enrollments e ON e.id=t.enrollment_id WHERE e.sy_id=?', y.id)) }; });
+def('periods.save', 'settings.manage', ({ user }, a) => {
+  const y = sy(); const r = readPeriods(a, y); checkFewer(y, r.terms); r.term_ends = readEnds({ t1: '', ...a }, { ...y, ...r }, y); update('school_years', y.id, r); renameExams(y, r); log(user, `Set the grading periods of ${y.name}: ${r.terms} (${r.period_name}), ${r.exam_style === 'one' ? 'one exam' : 'two summative tests and one exam'} in each`); return { ok: true };
+});
 def('years.save', 'settings.manage', ({ user }, a) => {
-  const old = a.id ? get('school_years', a.id, 'The school year') : null; const r = { name: text(a.name, 'School year', { required: true, max: 20 }), start_date: date(a.start_date, 'First day of classes'), end_date: date(a.end_date, 'Last day of classes'), terms: whole(a.terms, 'Number of terms', 3, 4), grading: old ? old.grading : pick(a.grading === 'school' ? 'adjusted' : a.grading, ['adjusted', 'zero'], 'How grades are computed'),
-    class_days: whole(a.class_days ?? old?.class_days ?? 201, 'Class days in the school year', 1, 300), att_weight: whole(a.att_weight ?? old?.att_weight ?? 0, 'Attendance in the term grade', 0, 30), late_credit: Number(pick(String(a.late_credit ?? old?.late_credit ?? 100), ['100', '50', '0'], 'A late day counts as')) };
+  const old = a.id ? get('school_years', a.id, 'The school year') : null; const r = { name: text(a.name, 'School year', { required: true, max: 20 }), start_date: date(a.start_date, 'First day of classes'), end_date: date(a.end_date, 'Last day of classes'), ...readPeriods(a, old || currentSY()), grading: old ? old.grading : pick(a.grading === 'school' ? 'adjusted' : a.grading, ['adjusted', 'zero'], 'How grades are computed'),
+    class_days: whole(a.class_days ?? old?.class_days ?? 201, 'Class days in the school year', 1, 300), att_weight: whole(a.att_weight ?? old?.att_weight ?? 0, 'Attendance in the grade', 0, 30), late_credit: Number(pick(String(a.late_credit ?? old?.late_credit ?? 100), ['100', '50', '0'], 'A late day counts as')) };
   need(r.start_date < r.end_date, 'The first day must be before the last day.'); need(!one('SELECT 1 ok FROM school_years WHERE name=? AND id<>?', r.name, old?.id ?? 0), 'That school year already exists.');
-  const ends = [a.t1, a.t2, a.t3].slice(0, r.terms - 1).map((d, i) => (d ? date(d, `Last day of Term ${i + 1}`) : null)); r.term_ends = JSON.stringify(ends.every(Boolean) ? ends : old && old.terms === r.terms && old.term_ends ? JSON.parse(old.term_ends) : C.usualTermEnds(r.start_date, r.end_date, r.terms));
-  need([r.start_date, ...JSON.parse(r.term_ends), r.end_date].every((d, i, l) => !i || l[i - 1] < d), 'The last days of the terms must be in order, between the first and last day of classes.');
-  if (old) { if (r.terms !== old.terms) need(!one('SELECT 1 ok FROM term_grades t JOIN enrollments e ON e.id=t.enrollment_id WHERE e.sy_id=?', old.id), 'The number of terms cannot be changed because grades were already approved this school year.'); update('school_years', old.id, r); }
+  r.term_ends = readEnds(a, r, old); if (old) { checkFewer(old, r.terms); update('school_years', old.id, r); renameExams(old, r); }
   else { const from = currentSY(); if (a.grading === 'school' && from?.own_table) Object.assign(r, { own_table: from.own_table, use_own: 1 }); const id = insert('school_years', { ...r, is_current: 0 });
     if (from && bool(a.copy)) { const shift = Number(r.start_date.slice(0, 4)) - Number(from.start_date.slice(0, 4)); const move = (d) => { const [Y, M, D] = d.split('-').map(Number); const last = new Date(Date.UTC(Y + shift, M, 0)).getUTCDate(); return `${Y + shift}-${String(M).padStart(2, '0')}-${String(Math.min(D, last)).padStart(2, '0')}`; };
       run('INSERT INTO fees (sy_id,grade_level_id,name,category,amount,automatic,at_enrollment,from_tuition,active) SELECT ?,grade_level_id,name,category,amount,automatic,at_enrollment,from_tuition,1 FROM fees WHERE sy_id=? AND active=1', id, from.id);
@@ -733,10 +759,10 @@ def('years.save', 'settings.manage', ({ user }, a) => {
 // Transmutation: turning the computed average into the term grade
 def('transmute.get', 'settings.manage', () => { const y = sy(); return { sy: y.name, method: y.use_own ? 'school' : y.grading, own: y.own_table ? JSON.parse(y.own_table) : null, presets: G.PRESETS, approved: Boolean(one('SELECT 1 ok FROM term_grades t JOIN enrollments e ON e.id=t.enrollment_id WHERE e.sy_id=?', y.id)) }; });
 def('transmute.save', 'settings.manage', ({ user }, a) => {
-  const y = sy(); const method = pick(a.method, ['adjusted', 'zero', 'school'], 'How the term grade is made');
+  const y = sy(); const method = pick(a.method, ['adjusted', 'zero', 'school'], 'How the grade is made');
   if (method !== 'school') update('school_years', y.id, { grading: method, use_own: 0 });
   else {
-    const t = (Array.isArray(a.table) ? a.table : []).map((r, i) => { const low = Number(r?.[0]); const g = Number(r?.[1]); need(String(r?.[0] ?? '').trim() !== '' && low >= 0 && low <= 100 && Math.abs(low * 100 - Math.round(low * 100)) < 1e-6, `Line ${i + 1}: type a computed average from 0 to 100, with up to 2 decimals.`); need(String(r?.[1] ?? '').trim() !== '' && Number.isInteger(g) && g >= 0 && g <= 100, `Line ${i + 1}: the term grade must be a whole number from 0 to 100.`); return [Math.round(low * 100) / 100, g]; }).sort((p, q) => q[0] - p[0]);
+    const t = (Array.isArray(a.table) ? a.table : []).map((r, i) => { const low = Number(r?.[0]); const g = Number(r?.[1]); need(String(r?.[0] ?? '').trim() !== '' && low >= 0 && low <= 100 && Math.abs(low * 100 - Math.round(low * 100)) < 1e-6, `Line ${i + 1}: type a computed average from 0 to 100, with up to 2 decimals.`); need(String(r?.[1] ?? '').trim() !== '' && Number.isInteger(g) && g >= 0 && g <= 100, `Line ${i + 1}: the grade must be a whole number from 0 to 100.`); return [Math.round(low * 100) / 100, g]; }).sort((p, q) => q[0] - p[0]);
     need(t.length >= 2 && t.length <= 101, 'The table needs 2 to 101 lines.'); need(t.at(-1)[0] === 0, 'The table must have a line that starts at 0, so that every student gets a grade.');
     t.forEach((r, i) => { if (!i) return; need(r[0] !== t[i - 1][0], `Two lines start at ${r[0]}. Please remove one of them.`); need(r[1] <= t[i - 1][1], `A computed average of ${r[0]} gives ${r[1]}, but ${t[i - 1][0]} gives only ${t[i - 1][1]}. A higher average cannot get a lower grade.`); });
     update('school_years', y.id, { own_table: JSON.stringify(t), use_own: 1 });

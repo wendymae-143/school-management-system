@@ -14,7 +14,7 @@ const SUBJECTS = {
 };
 SUBJECTS['Grade 5'] = SUBJECTS['Grade 6'] = SUBJECTS['Grade 4'];
 
-function starter({ name, y }) {
+function starter({ name, y, terms = y >= 2026 ? 3 : 4, period_name = terms === 4 ? 'Quarter' : 'Term', exam_style = 'three' }) {
   LEVELS.forEach(([n, grading], i) => {
     const id = C.insert('grade_levels', { name: n, sort: i, grading });
     SUBJECTS[n].forEach((s, k) => {
@@ -23,7 +23,7 @@ function starter({ name, y }) {
     });
   });
   for (const [role, list] of Object.entries(A.DEFAULTS)) for (const perm of list) C.insert('role_permissions', { role, perm });
-  const sy = C.insert('school_years', { name: `${y}-${y + 1}`, start_date: `${y}-06-08`, end_date: `${y + 1}-04-08`, terms: y >= 2026 ? 3 : 4, grading: y >= 2027 ? 'zero' : 'adjusted', is_current: 1, term_ends: JSON.stringify(C.usualTermEnds(`${y}-06-08`, `${y + 1}-04-08`, y >= 2026 ? 3 : 4)), class_days: 201 });
+  const sy = C.insert('school_years', { name: `${y}-${y + 1}`, start_date: `${y}-06-08`, end_date: `${y + 1}-04-08`, terms, period_name, exam_style, grading: y >= 2027 ? 'zero' : 'adjusted', is_current: 1, term_ends: JSON.stringify(C.usualTermEnds(`${y}-06-08`, `${y + 1}-04-08`, terms)), class_days: 201 });
   const plan = (n, list) => C.insert('plans', { sy_id: sy, name: n, schedule: JSON.stringify(list.map(([label, date, percent]) => ({ label, date, percent }))) });
   plan('Full payment', [['Full payment', `${y}-06-08`, 100]]);
   plan('Three payments (every term)', [['First payment', `${y}-06-08`, 40], ['Second payment', `${y}-09-18`, 30], ['Third payment', `${y + 1}-01-08`, 30]]);
