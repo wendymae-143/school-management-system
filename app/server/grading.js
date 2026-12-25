@@ -1,0 +1,63 @@
+'use strict';
+// Grade computation, following DepEd Order No. 015, s. 2026.
+// Adjusted conversion table for SY 2026-2027 (Annex D, Table 4): [lowest initial grade, term grade]
+const TABLE = [[99.5, 100], [98.32, 99], [97.14, 98], [95.96, 97], [94.78, 96], [93.6, 95], [92.42, 94], [91.24, 93], [90.06, 92], [88.88, 91], [87.7, 90],
+  [86.52, 89], [85.34, 88], [84.16, 87], [82.98, 86], [81.8, 85], [80.62, 84], [79.44, 83], [78.26, 82], [77.08, 81], [75.9, 80], [74.72, 79], [73.54, 78],
+  [72.36, 77], [71.18, 76], [70, 75], [65.34, 74], [60.67, 73], [56.01, 72], [51.34, 71], [46.67, 70], [42.01, 69], [37.34, 68], [32.68, 67], [28.01, 66],
+  [23.35, 65], [18.68, 64], [14.01, 63], [9.35, 62], [4.68, 61], [0, 60]];
+const clean = (x) => Math.round(x * 1e7) / 1e7; // removes tiny computer rounding noise only
+const roundHalfUp = (x) => Math.floor(clean(x) + 0.5);
+const convert = (initial, method) => (method === 'zero' ? roundHalfUp(initial) : TABLE.find(([low]) => clean(initial) >= low)[1]);
+
+const DESCRIPTORS = [[90, 'Advancing'], [80, 'Benchmarking'], [75, 'Connecting'], [65, 'Developing'], [0, 'Emerging']];
+const describe = (g) => (g == null ? '' : DESCRIPTORS.find(([low]) => g >= low)[1]);
+const MARKS = {
+  letter: { A: 'Advancing', B: 'Benchmarking', C: 'Connecting', D: 'Developing', E: 'Emerging' },
+  kinder: { CO: 'Consistent', DV: 'Developing', BG: 'Beginning' },
+};
+const PASSING = 75;
+
+// The parts of a grade and their weights. GMRC splits written work and performance tasks by domain.
+function parts(subject) {
+  const list = subject.by_domain
+    ? [['WW', 'Cognitive', 10], ['WW', 'Affective', 10], ['PT', 'Cognitive', 10], ['PT', 'Affective', 10], ['PT', 'Behavioral', 30]]
+    : [['WW', null, subject.ww], ['PT', null, subject.pt]];
+  return [...list.map(([part, domain, weight]) => ({ part, domain, weight })), { part: 'EX', domain: null, weight: subject.by_domain ? 30 : subject.ex }].filter((p) => p.weight > 0);
+}
+const EXAM = { ST1: 30, ST2: 30, TE: 40 };
+
+// scores: Map of assessment id -> { score, excused }
+function compute(subject, assessments, scores, method) {
+  let missing = 0; let sum = 0; let used = 0; const shown = {};
+  for (const p of parts(subject)) {
+    const items = assessments.filter((a) => (p.part === 'EX' ? EXAM[a.part] : a.part === p.part && (!p.domain || a.domain === p.domain)));
+    let got = 0; let of = 0; let examSum = 0; let examUsed = 0;
+    for (const a of items) {
+      const s = scores.get(a.id);
+      if (!s || (s.score == null && !s.excused)) { missing++; continue; }
+      if (s.excused) continue;
+      if (p.part === 'EX') { examSum += (s.score / a.max_score) * 100 * EXAM[a.part]; examUsed += EXAM[a.part]; } else { got += s.score; of += a.max_score; }
+    }
+    const percent = p.part === 'EX' ? (examUsed ? examSum / examUsed : null) : (of ? (got / of) * 100 : null);
+    if (percent == null) continue;
+    sum += percent * p.weight; used += p.weight;
+    (shown[p.part] ||= []).push([percent, p.weight]);
+  }
+  const avg = (l) => (l ? clean(l.reduce((t, [x, w]) => t + x * w, 0) / l.reduce((t, [, w]) => t + w, 0)) : null);
+  const initial = used ? clean(sum / used) : null;
+  return { missing, initial, grade: initial == null ? null : convert(initial, method), ww: avg(shown.WW), pt: avg(shown.PT), ex: avg(shown.EX) };
+}
+
+// What the class still needs before grades can be sent to the principal
+function setupGaps(subject, assessments) {
+  const names = { WW: 'written work', PT: 'performance task' };
+  const gaps = parts(subject).filter((p) => p.part !== 'EX' && !assessments.some((a) => a.part === p.part && (!p.domain || a.domain === p.domain)))
+    .map((p) => `at least one ${names[p.part]}${p.domain ? ` (${p.domain})` : ''}`);
+  if (parts(subject).some((p) => p.part === 'EX')) {
+    for (const [k, n] of [['ST1', 'Summative Test 1'], ['ST2', 'Summative Test 2'], ['TE', 'the Term Exam']]) if (!assessments.some((a) => a.part === k)) gaps.push(n);
+  }
+  return gaps;
+}
+const average = (list) => roundHalfUp(list.reduce((a, b) => a + b, 0) / list.length);
+
+module.exports = { compute, convert, describe, parts, setupGaps, average, MARKS, PASSING, TABLE };

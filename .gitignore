@@ -1,0 +1,14 @@
+# Student records and backups must never be uploaded
+data/
+*.db
+*.db-journal
+incoming.tmp
+
+# The bundled Node.js program is too large for GitHub
+runtime/
+
+node_modules/
+*.zip
+*.log
+.DS_Store
+.env*
