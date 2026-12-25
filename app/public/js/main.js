@@ -26,7 +26,7 @@ function menu() {
 }
 function shell(path) {
   const here = '#/' + path[0]; const same = { student: '#/students', section: '#/sections', class: '#/classes', account: '#/accounts', report: '#/reports' }[path[0]];
-  app.innerHTML = html`<div class="shell"><aside class="side"><a class="brand" href="#/home">${crest()}<span>${S.school.school_name}</span></a><nav aria-label="Main menu">${menu().map(([t, l]) => html`${t ? html`<h2>${t}</h2>` : ''}${l.map(([h, i, n]) => html`<a href="${h}" ${h === here || h === same ? html`aria-current="page"` : ''}>${icon(i)}<span>${n}</span></a>`)}`)}</nav></aside>
+  app.innerHTML = html`<div class="shell"><aside class="side"><a class="brand" href="#/home">${crest()}<span>${S.school.school_name}</span></a><nav aria-label="Main menu">${menu().map(([t, l]) => html`${t ? html`<h2>${t}</h2>` : ''}${l.map(([h, i, n]) => html`<a href="${h}" ${h === here || h === same ? html`aria-current="page"` : ''}>${icon(i)}<span>${n}</span></a>`)}`)}</nav>${V.seen ? html`<p class="ver">Version ${V.seen}</p>` : ''}</aside>
     <div><div class="top"><button class="btn small menubtn" data-menu>${icon('menu')} Menu</button><div class="who"><b>${S.user.full_name}</b><br><span class="small muted">${S.roles[S.user.role]}${S.sy ? html`, School Year ${S.sy.name}` : ''}</span></div><span class="grow"></span>${sizes()}<button class="btn small" data-password>${icon('key')} Password</button><button class="btn small" data-logout>${icon('logout')} Log out</button></div>
     ${S.practice ? html`<div class="practice">Practice mode: the students and payments shown are made up.${can('settings.manage') ? html` <a href="#/settings/practice">Clear them when you are ready to start</a>` : ''}</div>` : ''}<main></main></div></div>`;
 }

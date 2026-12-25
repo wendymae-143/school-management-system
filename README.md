@@ -33,7 +33,7 @@ The `data` folder has private information about children and families. `.gitigno
 
 1. Edit the files and restart the app.
 2. Raise the version in **both** `app/version.json` and `package.json`, and add a line to `CHANGELOG.md`.
-3. Run `npm test`. It needs the `v1.0.0` tag, which a normal clone includes.
+3. Run `npm test`. It needs the full history, so do not use a shallow clone.
 4. Commit and push to the main branch.
 
 **Pushing a higher version to the main branch installs it at every school that uses this address, usually within 10 minutes.** A push without a higher version in `app/version.json` changes nothing for them. Protect the GitHub account with two-step verification.

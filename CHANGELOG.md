@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.2 (2026-12-25)
+
+- The version number is shown at the bottom of the side menu
+
 ## 1.2.1 (2026-12-25)
 
 - The update address is already filled in, so automatic updates work without any setup
