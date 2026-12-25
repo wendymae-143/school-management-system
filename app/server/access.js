@@ -20,7 +20,6 @@ const PERMS = {
   'charges.manage': "Add charges and discounts to a student's account",
   'payments.receive': 'Receive payments and print receipts',
   'payments.void': 'Cancel a payment that was entered by mistake',
-  'bills.generate': 'Generate bills',
   'reports.finance': 'View collection and unpaid balance reports',
   'reports.view': 'View enrollment and class list reports',
   'users.manage': 'Approve sign-ups and manage user accounts',
@@ -29,7 +28,7 @@ const PERMS = {
 const DEFAULTS = {
   principal: ['students.view', 'sections.manage', 'subjects.manage', 'grades.encode', 'grades.approve', 'grades.view', 'billing.view', 'reports.finance', 'reports.view'],
   registrar: ['students.view', 'students.edit', 'enroll.manage', 'sections.manage', 'subjects.manage', 'grades.view', 'reports.view'],
-  cashier: ['students.view', 'billing.view', 'fees.manage', 'charges.manage', 'payments.receive', 'bills.generate', 'reports.finance'],
+  cashier: ['students.view', 'billing.view', 'fees.manage', 'charges.manage', 'payments.receive', 'reports.finance'],
   teacher: ['students.view', 'attendance.take', 'conduct.encode', 'grades.encode', 'grades.view'],
   parent: ['students.view', 'grades.view', 'billing.view'],
 };
@@ -39,7 +38,7 @@ const canGive = (role, perm) => perm !== 'users.manage' && perm !== 'settings.ma
 
 function permsOf(user) {
   if (user.role === 'admin') return new Set(Object.keys(PERMS));
-  return new Set(all('SELECT perm FROM role_permissions WHERE role=?', user.role).map((r) => r.perm).filter((p) => canGive(user.role, p)));
+  return new Set(all('SELECT perm FROM role_permissions WHERE role=?', user.role).map((r) => r.perm).filter((p) => Object.hasOwn(PERMS, p) && canGive(user.role, p)));
 }
 
 const hash = (password, salt) => crypto.scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1 }).toString('hex');

@@ -21,7 +21,7 @@ function menu() {
     [null, [['#/home', 'home', S.user.role === 'parent' ? 'My children' : 'Home', true]]],
     ['Students', [['#/students', 'students', teacher ? 'My students' : 'Student records', staff && can('students.view')], ['#/enroll', 'enroll', 'Enroll a student', can('enroll.manage')], ['#/enrollment', 'list', 'Confirm and assign', can('enroll.manage')], ['#/sections', 'sections', 'Sections and class lists', can('sections.manage')], ['#/subjects', 'subjects', 'Subjects', can('subjects.manage')]]],
     ['Grades and attendance', [['#/classes', 'classes', S.user.role === 'admin' ? 'Class records' : 'My classes', can('grades.encode') && (teacher || S.user.role === 'admin' || S.user.teaches)], ['#/attendance', 'attendance', 'Attendance', staff && can('attendance.take', 'grades.view')], ['#/conduct', 'conduct', 'Conduct', staff && can('conduct.encode')], ['#/approve', 'approve', 'Approve grades', can('grades.approve')]]],
-    ['Payments', [['#/accounts', 'accounts', 'Student accounts', staff && can('billing.view')], ['#/bills', 'bills', 'Bills', can('bills.generate')], ['#/fees', 'fees', 'Fees and discounts', can('fees.manage')]]],
+    ['Payments', [['#/accounts', 'accounts', 'Student accounts', staff && can('billing.view')], ['#/fees', 'fees', 'Fees and discounts', can('fees.manage')]]],
     ['Office', [['#/reports', 'reports', 'Reports', staff && !teacher && can('reports.view', 'reports.finance', 'grades.view')], ['#/users', 'users', 'Users and roles', can('users.manage')], ['#/settings', 'settings', 'School settings', can('settings.manage')]]],
   ].map(([t, l]) => [t, l.filter((x) => x[3])]).filter(([, l]) => l.length);
 }

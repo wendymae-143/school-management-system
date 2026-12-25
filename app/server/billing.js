@@ -33,7 +33,7 @@ function account(enrollmentId, asOf = today()) {
   const discount = sum(discounts); const net = total - discount;
   const paid = sum(payments.filter((p) => !p.voided_at));
 
-  // Charges with their own due date are billed on that date; everything else follows the payment plan.
+  // Charges with their own due date are due on that date; everything else follows the payment plan.
   const dated = live.filter((c) => c.due_date);
   const planTotal = Math.max(0, sum(live.filter((c) => !c.due_date)) - discount);
   let extra = Math.max(0, discount - sum(live.filter((c) => !c.due_date)));
@@ -71,10 +71,6 @@ function account(enrollmentId, asOf = today()) {
     due_now: owed((l) => l.date <= asOf), overdue: owed((l) => l.date < asOf), next_due: next ? { date: next.date, amount: next.amount - next.paid, label: next.label } : null };
 }
 
-// Balance left from other school years (cancelled enrollments are not counted)
-function olderBalance(studentId, exceptEnrollmentId) {
-  return all("SELECT id FROM enrollments WHERE student_id=? AND id<>? AND status<>'cancelled'", studentId, exceptEnrollmentId).reduce((t, e) => t + account(e.id).balance, 0);
-}
 // Short words for receipts: "Registration Fee; School fees"
 const coversText = (p) => [...new Set((p.covers || []).map((c) => (c.separate ? c.label : 'School fees')))].join('; ');
-module.exports = { coversText, account, olderBalance };
+module.exports = { coversText, account };

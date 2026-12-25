@@ -34,7 +34,6 @@ function starter({ name, y, terms = y >= 2026 ? 3 : 4, period_name = terms === 4
     about: '', address: '', phone: '', email: '', office_hours: '', logo: '', photo: '', school_id: '', principal_name: '',
     enroll_steps: 'Visit the school office with the requirements.\nThe Registrar records the student and gives you the list of fees.\nPay the first payment at the Cashier and keep your receipt.\nThe Registrar confirms the enrollment and tells you the section.',
     requirements: 'PSA birth certificate\nReport card from the last school year\nCertificate of good moral character\nTwo 2x2 ID pictures',
-    bill_note: 'Please bring this bill when you pay at the Cashier. If you have already paid, please disregard this bill.',
   };
   for (const [k, v] of Object.entries(set)) C.setSetting(k, v);
   return sy;

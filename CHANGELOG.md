@@ -1,5 +1,9 @@
 # Changes
 
+## 1.9.0 (2026-12-26)
+
+- Removed the Bills feature: the Bills page, automatic bills, and making a bill from a student's account. Statements of account and receipts stay
+
 ## 1.8.0 (2026-12-26)
 
 - Grading periods for any school: trimester, quarterly, semester, or the school's own number (1 to 6) and name
