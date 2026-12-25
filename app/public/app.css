@@ -125,3 +125,4 @@ h1[tabindex]:focus { outline: none; box-shadow: none; }
 .doc .months th, .doc .months td { padding: 4px 3px; text-align: center; font-size: 9.5pt; } .doc .months th:first-child { text-align: left; white-space: nowrap; } .doc .days th, .doc .days td { padding: 2px; font-size: 8.5pt; min-width: 0; } .doc .days td:first-child { min-width: 1.6in; }
 @media (max-width: 760px) { .att thead { display: none; } .att, .att tbody, .att tr, .att td { display: block; border: 0; } .att tr { padding: .7rem 1rem; border-bottom: 1px solid var(--line); } .att td { padding: .15rem 0; } .marks { display: flex; } .marks label { flex: 1; min-width: 0; } }
 .side .ver { margin: 1rem .7rem 0; color: #dbe6ee; font-size: .88rem; }
+.sheet .parts th { font-size: .95rem; padding: .4rem .5rem; } .sheet .parts th:not(.nm):not(.res) { border-left: 2px solid var(--field); }

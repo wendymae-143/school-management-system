@@ -1,5 +1,13 @@
 # Changes
 
+## 1.3.0 (2026-12-25)
+
+- Activity types in class records: quiz, assignment, seatwork, essay, recitation, project, performance and more, named by themselves (Quiz 1, Quiz 2)
+- Class records are grouped by written work, performance tasks and examinations, with a list to move between subjects
+- Transmutation (School settings > Transmutation): the DepEd table, none, or the school's own table, with ready-made tables to start from
+- Fixed: after typing a score, an error appeared and the term grade of that student was hidden until the page was opened again
+- Teachers can open the transmutation table from the class record
+
 ## 1.2.2 (2026-12-25)
 
 - The version number is shown at the bottom of the side menu

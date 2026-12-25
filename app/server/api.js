@@ -310,7 +310,7 @@ def('classes.save', 'sections.manage', ({ user }, a) => {
 });
 
 // ===== Entering and approving grades =====
-const CLASS = `SELECT c.*, j.name subject, j.ww, j.pt, j.ex, j.by_domain, x.name section, x.adviser_id, x.sy_id, x.grade_level_id, g.name grade, g.grading, u.full_name teacher, y.terms, y.grading method, y.name sy, y.start_date, y.end_date, y.term_ends, y.att_weight, y.late_credit
+const CLASS = `SELECT c.*, j.name subject, j.ww, j.pt, j.ex, j.by_domain, x.name section, x.adviser_id, x.sy_id, x.grade_level_id, g.name grade, g.grading, u.full_name teacher, y.terms, CASE WHEN y.use_own=1 THEN y.own_table ELSE y.grading END method, y.use_own, y.name sy, y.start_date, y.end_date, y.term_ends, y.att_weight, y.late_credit
   FROM classes c JOIN subjects j ON j.id=c.subject_id JOIN sections x ON x.id=c.section_id JOIN grade_levels g ON g.id=x.grade_level_id JOIN school_years y ON y.id=x.sy_id LEFT JOIN users u ON u.id=c.teacher_id`;
 function openClass(user, id, edit) {
   const c = one(CLASS + ' WHERE c.id=?', Number(id) || 0); need(c, 'The class was not found.', 404);
@@ -345,25 +345,29 @@ function sheet(c, term) {
 def('classes.open', ['grades.encode', 'grades.approve'], ({ user }, a) => {
   const c = openClass(user, a.id); const term = termOf(c, a.term || 1); const s = sub(c.id, term);
   const { list, rows } = sheet(c, term);
-  return { ...c, term, submission: s || null, can_edit: c.can_edit && editable(s), assessments: list, rows, parts: G.parts(c), gaps: c.grading === 'number' ? G.setupGaps(c, list) : [] };
+  return { ...c, method: c.use_own ? 'school' : c.method, table: c.grading === 'number' ? G.tableOf(c.method) : null, kinds: KINDS, term, submission: s || null, can_edit: c.can_edit && editable(s), assessments: list, rows, parts: G.parts(c), gaps: c.grading === 'number' ? G.setupGaps(c, list) : [] };
 });
 const forEdit = (user, id, term) => { const c = openClass(user, id, true); termOf(c, term); need(editable(sub(c.id, term)), 'These grades were already sent to the Principal, so they are locked.'); return c; };
+// The kinds of activities teachers can record, and which part of the grade each one belongs to
+const KINDS = { WW: ['Quiz', 'Assignment', 'Seatwork', 'Essay', 'Recitation or oral work', 'Other written work'], PT: ['Project', 'Performance', 'Group activity', 'Experiment', 'Portfolio', 'Other performance task'] };
 const PART_NAMES = { WW: 'Written work', PT: 'Performance task', ST1: 'Summative Test 1', ST2: 'Summative Test 2', TE: 'Term Exam' };
 def('assessments.save', 'grades.encode', ({ user }, a) => {
   const old = a.id ? get('assessments', a.id, 'The activity') : null; const c = forEdit(user, old?.class_id ?? a.class_id, old?.term ?? a.term); need(c.grading === 'number', 'This grade level uses letters, not scores.');
-  const part = old?.part ?? pick(a.part, Object.keys(PART_NAMES), 'Type of activity'); const max = Number(a.max_score); need(max > 0 && max <= 1000, 'Please type the highest possible score, for example 20.');
+  const kindOf = (k) => Object.keys(KINDS).find((p) => KINDS[p].includes(k)); let part = old?.part ?? null; let kind = old?.kind ?? null;
+  if (a.kind && kindOf(a.kind) && (!old || KINDS[old.part])) { kind = a.kind; part = kindOf(kind); } else if (!old) { part = pick(a.part || a.kind, Object.keys(PART_NAMES), 'Type of activity'); kind = part === 'WW' ? 'Other written work' : part === 'PT' ? 'Other performance task' : null; }
+  const termNo = old?.term ?? Number(a.term); const named = kind?.startsWith('Other') ? PART_NAMES[part] : kind; const autoName = () => { if (!KINDS[part]) return PART_NAMES[part]; for (let i = 1; ; i++) if (!one('SELECT 1 ok FROM assessments WHERE class_id=? AND term=? AND title=? COLLATE NOCASE AND id<>?', c.id, termNo, `${named} ${i}`, old?.id ?? 0)) return `${named} ${i}`; }; const max = Number(a.max_score); need(max > 0 && max <= 1000, 'Please type the highest possible score, for example 20.');
   const domains = { WW: ['Cognitive', 'Affective'], PT: ['Cognitive', 'Affective', 'Behavioral'] }[part];
-  const r = { title: text(a.title, 'Name of activity', { max: 60 }) || PART_NAMES[part], max_score: max, given_on: date(a.given_on, 'Date given', false), domain: c.by_domain && domains ? pick(a.domain, domains, 'Domain') : null };
+  const r = { part, kind, title: text(a.title, 'Name of activity', { max: 60 }) || autoName(), max_score: max, given_on: date(a.given_on, 'Date given', false), domain: c.by_domain && domains ? pick(a.domain, domains, 'Domain') : null };
   if (old) { const top = one('SELECT MAX(score) n FROM scores WHERE assessment_id=?', old.id).n; need(top == null || top <= max, `A student already has a score of ${top}. The highest possible score cannot be lower than that.`); update('assessments', old.id, r); return { id: old.id }; }
   if (part.startsWith('ST') || part === 'TE') need(!one('SELECT 1 ok FROM assessments WHERE class_id=? AND term=? AND part=?', c.id, Number(a.term), part), `${PART_NAMES[part]} is already in this class record.`);
-  return { id: insert('assessments', { ...r, class_id: c.id, term: Number(a.term), part }) };
+  return { id: insert('assessments', { ...r, class_id: c.id, term: termNo }) };
 });
 def('assessments.usual', 'grades.encode', ({ user }, a) => {
   const c = forEdit(user, a.class_id, a.term); need(c.grading === 'number' && !one('SELECT 1 ok FROM assessments WHERE class_id=? AND term=?', c.id, Number(a.term)), 'This class record already has activities.');
-  const list = c.by_domain ? [['WW', 'Quiz 1', 20, 'Cognitive'], ['WW', 'Reflection 1', 20, 'Affective'], ['WW', 'Quiz 2', 20, 'Cognitive'], ['PT', 'Performance task 1', 50, 'Cognitive'], ['PT', 'Performance task 2', 50, 'Affective'], ['PT', 'Performance task 3', 50, 'Behavioral']]
-    : [['WW', 'Quiz 1', 20], ['WW', 'Quiz 2', 20], ['WW', 'Quiz 3', 20], ['PT', 'Performance task 1', 50], ['PT', 'Performance task 2', 50]];
+  const list = c.by_domain ? [['WW', 'Quiz 1', 20, 'Cognitive'], ['WW', 'Essay 1', 20, 'Affective'], ['WW', 'Assignment 1', 20, 'Cognitive'], ['PT', 'Project 1', 50, 'Cognitive'], ['PT', 'Performance 1', 50, 'Affective'], ['PT', 'Performance 2', 50, 'Behavioral']]
+    : [['WW', 'Quiz 1', 20], ['WW', 'Quiz 2', 20], ['WW', 'Assignment 1', 20], ['PT', 'Project 1', 50], ['PT', 'Performance 1', 50]];
   if ((c.by_domain ? 30 : c.ex) > 0) list.push(['ST1', 'Summative Test 1', 30], ['ST2', 'Summative Test 2', 30], ['TE', 'Term Exam', 40]);
-  for (const [part, title, max_score, domain] of list) insert('assessments', { class_id: c.id, term: Number(a.term), part, title, max_score, domain }); return { ok: true };
+  for (const [part, title, max_score, domain] of list) insert('assessments', { class_id: c.id, term: Number(a.term), part, title, max_score, domain, kind: KINDS[part] ? title.replace(/ \d+$/, '') : null }); return { ok: true };
 });
 def('assessments.remove', 'grades.encode', ({ user }, a) => { const q = get('assessments', a.id, 'The activity'); forEdit(user, q.class_id, q.term); run('DELETE FROM assessments WHERE id=?', q.id); return { ok: true }; });
 const inClass = (c, id) => need(one("SELECT 1 ok FROM enrollments WHERE id=? AND section_id=? AND status='enrolled'", Number(id) || 0, c.section_id), 'This student is not in this class.');
@@ -375,7 +379,7 @@ def('scores.save', 'grades.encode', ({ user }, a) => {
     const n = v === 'E' ? null : Number(v); need(v === 'E' || (/^\d+(\.\d{1,2})?$/.test(v) && n <= q.max_score), `Please type a score from 0 to ${q.max_score}, or E if the student is excused.`);
     run('INSERT INTO scores (assessment_id,enrollment_id,score,excused) VALUES (?,?,?,?) ON CONFLICT(assessment_id,enrollment_id) DO UPDATE SET score=excluded.score, excused=excluded.excused', q.id, a.enrollment_id, n, v === 'E' ? 1 : 0);
   }
-  return { result: sheet(c, q.term).rows.find((r) => r.enrollment_id === Number(a.enrollment_id)).result };
+  const { result, att } = sheet(c, q.term).rows.find((r) => r.enrollment_id === Number(a.enrollment_id)); return { result, att };
 });
 def('marks.save', 'grades.encode', ({ user }, a) => {
   const c = forEdit(user, a.class_id, a.term); inClass(c, a.enrollment_id); need(c.grading !== 'number', 'This grade level uses scores, not letters.');
@@ -642,18 +646,31 @@ def('updates.save', 'settings.manage', ({ user, local }, a) => {
 def('announcements.save', 'settings.manage', ({ user }, a) => { const r = { title: text(a.title, 'Title', { required: true, max: 100 }), body: text(a.body, 'Message', { required: true, max: 1000 }), posted_on: date(a.posted_on || today(), 'Date') }; if (a.id) update('announcements', get('announcements', a.id, 'The announcement').id, r); else insert('announcements', r); log(user, `Posted announcement: ${r.title}`); return { ok: true }; });
 def('announcements.remove', 'settings.manage', (_, a) => { run('DELETE FROM announcements WHERE id=?', Number(a.id)); return { ok: true }; });
 def('years.save', 'settings.manage', ({ user }, a) => {
-  const old = a.id ? get('school_years', a.id, 'The school year') : null; const r = { name: text(a.name, 'School year', { required: true, max: 20 }), start_date: date(a.start_date, 'First day of classes'), end_date: date(a.end_date, 'Last day of classes'), terms: whole(a.terms, 'Number of terms', 3, 4), grading: pick(a.grading, ['adjusted', 'zero'], 'How grades are computed'),
+  const old = a.id ? get('school_years', a.id, 'The school year') : null; const r = { name: text(a.name, 'School year', { required: true, max: 20 }), start_date: date(a.start_date, 'First day of classes'), end_date: date(a.end_date, 'Last day of classes'), terms: whole(a.terms, 'Number of terms', 3, 4), grading: old ? old.grading : pick(a.grading === 'school' ? 'adjusted' : a.grading, ['adjusted', 'zero'], 'How grades are computed'),
     class_days: whole(a.class_days ?? old?.class_days ?? 201, 'Class days in the school year', 1, 300), att_weight: whole(a.att_weight ?? old?.att_weight ?? 0, 'Attendance in the term grade', 0, 30), late_credit: Number(pick(String(a.late_credit ?? old?.late_credit ?? 100), ['100', '50', '0'], 'A late day counts as')) };
   need(r.start_date < r.end_date, 'The first day must be before the last day.'); need(!one('SELECT 1 ok FROM school_years WHERE name=? AND id<>?', r.name, old?.id ?? 0), 'That school year already exists.');
   const ends = [a.t1, a.t2, a.t3].slice(0, r.terms - 1).map((d, i) => (d ? date(d, `Last day of Term ${i + 1}`) : null)); r.term_ends = JSON.stringify(ends.every(Boolean) ? ends : old && old.terms === r.terms && old.term_ends ? JSON.parse(old.term_ends) : C.usualTermEnds(r.start_date, r.end_date, r.terms));
   need([r.start_date, ...JSON.parse(r.term_ends), r.end_date].every((d, i, l) => !i || l[i - 1] < d), 'The last days of the terms must be in order, between the first and last day of classes.');
-  if (old) { if (r.terms !== old.terms || r.grading !== old.grading) need(!one('SELECT 1 ok FROM term_grades t JOIN enrollments e ON e.id=t.enrollment_id WHERE e.sy_id=?', old.id), 'The number of terms and the grading method cannot be changed because grades were already approved this school year.'); update('school_years', old.id, r); }
-  else { const id = insert('school_years', { ...r, is_current: 0 }); const from = currentSY();
+  if (old) { if (r.terms !== old.terms) need(!one('SELECT 1 ok FROM term_grades t JOIN enrollments e ON e.id=t.enrollment_id WHERE e.sy_id=?', old.id), 'The number of terms cannot be changed because grades were already approved this school year.'); update('school_years', old.id, r); }
+  else { const from = currentSY(); if (a.grading === 'school' && from?.own_table) Object.assign(r, { own_table: from.own_table, use_own: 1 }); const id = insert('school_years', { ...r, is_current: 0 });
     if (from && bool(a.copy)) { const shift = Number(r.start_date.slice(0, 4)) - Number(from.start_date.slice(0, 4)); const move = (d) => { const [Y, M, D] = d.split('-').map(Number); const last = new Date(Date.UTC(Y + shift, M, 0)).getUTCDate(); return `${Y + shift}-${String(M).padStart(2, '0')}-${String(Math.min(D, last)).padStart(2, '0')}`; };
       run('INSERT INTO fees (sy_id,grade_level_id,name,category,amount,automatic,active) SELECT ?,grade_level_id,name,category,amount,automatic,1 FROM fees WHERE sy_id=? AND active=1', id, from.id);
       for (const p of all('SELECT * FROM plans WHERE sy_id=? AND active=1', from.id)) insert('plans', { sy_id: id, name: p.name, schedule: JSON.stringify(JSON.parse(p.schedule).map((s) => ({ ...s, date: move(s.date) }))) });
       run('INSERT INTO sections (sy_id,grade_level_id,name,room,capacity) SELECT ?,grade_level_id,name,room,capacity FROM sections WHERE sy_id=?', id, from.id); } }
   log(user, `Saved school year ${r.name}`); return { ok: true };
+});
+// Transmutation: turning the computed average into the term grade
+def('transmute.get', 'settings.manage', () => { const y = sy(); return { sy: y.name, method: y.use_own ? 'school' : y.grading, own: y.own_table ? JSON.parse(y.own_table) : null, presets: G.PRESETS, approved: Boolean(one('SELECT 1 ok FROM term_grades t JOIN enrollments e ON e.id=t.enrollment_id WHERE e.sy_id=?', y.id)) }; });
+def('transmute.save', 'settings.manage', ({ user }, a) => {
+  const y = sy(); const method = pick(a.method, ['adjusted', 'zero', 'school'], 'How the term grade is made');
+  if (method !== 'school') update('school_years', y.id, { grading: method, use_own: 0 });
+  else {
+    const t = (Array.isArray(a.table) ? a.table : []).map((r, i) => { const low = Number(r?.[0]); const g = Number(r?.[1]); need(String(r?.[0] ?? '').trim() !== '' && low >= 0 && low <= 100 && Math.abs(low * 100 - Math.round(low * 100)) < 1e-6, `Line ${i + 1}: type a computed average from 0 to 100, with up to 2 decimals.`); need(String(r?.[1] ?? '').trim() !== '' && Number.isInteger(g) && g >= 0 && g <= 100, `Line ${i + 1}: the term grade must be a whole number from 0 to 100.`); return [Math.round(low * 100) / 100, g]; }).sort((p, q) => q[0] - p[0]);
+    need(t.length >= 2 && t.length <= 101, 'The table needs 2 to 101 lines.'); need(t.at(-1)[0] === 0, 'The table must have a line that starts at 0, so that every student gets a grade.');
+    t.forEach((r, i) => { if (!i) return; need(r[0] !== t[i - 1][0], `Two lines start at ${r[0]}. Please remove one of them.`); need(r[1] <= t[i - 1][1], `A computed average of ${r[0]} gives ${r[1]}, but ${t[i - 1][0]} gives only ${t[i - 1][1]}. A higher average cannot get a lower grade.`); });
+    update('school_years', y.id, { own_table: JSON.stringify(t), use_own: 1 });
+  }
+  log(user, `Changed the transmutation for School Year ${y.name}: ${{ adjusted: 'DepEd table', zero: 'no transmutation', school: "the school's own table" }[method]}`); return { ok: true };
 });
 def('years.current', 'settings.manage', ({ user }, a) => { const y = get('school_years', a.id, 'The school year'); run('UPDATE school_years SET is_current=0'); update('school_years', y.id, { is_current: 1 }); syncClasses(); log(user, `Made ${y.name} the current school year`); return { ok: true }; });
 def('practice.clear', 'settings.manage', ({ user, ctx }, a) => {

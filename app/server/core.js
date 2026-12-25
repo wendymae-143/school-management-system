@@ -120,6 +120,16 @@ function open() {
   db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 4000;');
   db.exec(SCHEMA);
   addAttendance();
+  addTransmutation();
+}
+// Version 1.3: the school's own transmutation table, and activity types such as Quiz or Assignment.
+function addTransmutation() {
+  if (db.prepare('PRAGMA table_info(school_years)').all().some((c) => c.name === 'own_table')) return;
+  if (db.prepare('SELECT COUNT(*) n FROM users').get().n) backup('before-update');
+  tx(() => {
+    db.exec("ALTER TABLE school_years ADD COLUMN own_table TEXT; ALTER TABLE school_years ADD COLUMN use_own INTEGER NOT NULL DEFAULT 0; ALTER TABLE assessments ADD COLUMN kind TEXT;");
+    db.exec("UPDATE assessments SET kind=CASE WHEN title LIKE 'Quiz%' THEN 'Quiz' WHEN title LIKE 'Assignment%' THEN 'Assignment' WHEN title LIKE 'Seatwork%' THEN 'Seatwork' WHEN title LIKE 'Project%' THEN 'Project' WHEN part='WW' THEN 'Other written work' ELSE 'Performance' END WHERE part IN ('WW','PT')");
+  });
 }
 // Last day of each term except the final one. Dates for June openings follow the DepEd calendar for 2026-2027; the school can change them.
 function usualTermEnds(start, end, terms) {

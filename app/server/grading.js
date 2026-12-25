@@ -7,7 +7,18 @@ const TABLE = [[99.5, 100], [98.32, 99], [97.14, 98], [95.96, 97], [94.78, 96], 
   [23.35, 65], [18.68, 64], [14.01, 63], [9.35, 62], [4.68, 61], [0, 60]];
 const clean = (x) => Math.round(x * 1e7) / 1e7; // removes tiny computer rounding noise only
 const roundHalfUp = (x) => Math.floor(clean(x) + 0.5);
-const convert = (initial, method) => (method === 'zero' ? roundHalfUp(initial) : TABLE.find(([low]) => clean(initial) >= low)[1]);
+// Ready-made tables a school can start from when it uses its own transmutation: [lowest computed average, grade]
+const steps = (from, to, low) => Array.from({ length: from - to + 1 }, (_, i) => [Math.max(0, Math.round(low(from - i) * 100) / 100), from - i]);
+const PRESETS = {
+  deped2026: TABLE,
+  deped2015: [...steps(100, 75, (g) => 60 + (g - 75) * 1.6), ...steps(74, 60, (g) => (g - 60) * 4)],
+  base50: steps(100, 50, (g) => (g - 50.5) * 2),
+  base60: steps(100, 60, (g) => (g - 60.5) * 2.5),
+};
+// method: 'adjusted' (DepEd table), 'zero' (no transmutation), or the school's own table as text
+let kept = { text: '', table: null };
+function tableOf(method) { if (method === 'zero') return null; if (!String(method).startsWith('[')) return TABLE; if (kept.text !== method) kept = { text: method, table: JSON.parse(method) }; return kept.table; }
+const convert = (initial, method) => { const t = tableOf(method); return t ? t.find(([low]) => clean(initial) >= low)[1] : roundHalfUp(initial); };
 
 const DESCRIPTORS = [[90, 'Advancing'], [80, 'Benchmarking'], [75, 'Connecting'], [65, 'Developing'], [0, 'Emerging']];
 const describe = (g) => (g == null ? '' : DESCRIPTORS.find(([low]) => g >= low)[1]);
@@ -62,4 +73,4 @@ function setupGaps(subject, assessments) {
 }
 const average = (list) => roundHalfUp(list.reduce((a, b) => a + b, 0) / list.length);
 
-module.exports = { compute, convert, describe, parts, setupGaps, average, MARKS, PASSING, TABLE };
+module.exports = { PRESETS, tableOf, compute, convert, describe, parts, setupGaps, average, MARKS, PASSING, TABLE };
