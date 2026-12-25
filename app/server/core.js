@@ -124,6 +124,20 @@ function open() {
   addPurpose();
   addPartOfTuition();
   addAutoBills();
+  addConduct();
+}
+// Version 1.7: conduct grades, given every term by the class adviser.
+function addConduct() {
+  if (db.prepare("SELECT 1 ok FROM sqlite_master WHERE type='table' AND name='conduct_marks'").get()) return;
+  const inUse = db.prepare('SELECT COUNT(*) n FROM users').get().n > 0; if (inUse) backup('before-update');
+  tx(() => {
+    db.exec(`CREATE TABLE conduct_items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, sort INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);
+      CREATE TABLE conduct_marks (enrollment_id INTEGER NOT NULL REFERENCES enrollments(id), item_id INTEGER NOT NULL REFERENCES conduct_items(id), term INTEGER NOT NULL, mark TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (enrollment_id, item_id, term));
+      CREATE TABLE conduct_status (section_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE, term INTEGER NOT NULL, status TEXT NOT NULL CHECK (status IN ('submitted','returned','approved')), note TEXT,
+        submitted_at TEXT, submitted_by INTEGER REFERENCES users(id), decided_at TEXT, decided_by INTEGER REFERENCES users(id), PRIMARY KEY (section_id, term));`);
+    ['Maka-Diyos (love of God)', 'Makatao (respect for people)', 'Makakalikasan (care for nature)', 'Makabansa (love of country)'].forEach((n, i) => run('INSERT INTO conduct_items (name,sort) VALUES (?,?)', n, i + 1));
+    if (inUse) run("INSERT OR IGNORE INTO role_permissions (role,perm) VALUES ('teacher','conduct.encode')");
+  });
 }
 // Version 1.6: bills made automatically before each due date, and whether staff have opened them yet.
 function addAutoBills() {

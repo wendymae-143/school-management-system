@@ -12,7 +12,8 @@ const PERMS = {
   'subjects.manage': 'Set up subjects',
   'attendance.take': 'Take attendance (teachers: only the section they advise)',
   'grades.encode': 'Enter grades for the classes they teach',
-  'grades.approve': 'Check and approve grades',
+  'conduct.encode': 'Enter conduct grades (teachers: only the section they advise)',
+  'grades.approve': 'Check and approve grades and conduct',
   'grades.view': 'View report cards and academic reports',
   'billing.view': 'View statements of account',
   'fees.manage': 'Set up fees, discounts and payment plans',
@@ -29,7 +30,7 @@ const DEFAULTS = {
   principal: ['students.view', 'sections.manage', 'subjects.manage', 'grades.encode', 'grades.approve', 'grades.view', 'billing.view', 'reports.finance', 'reports.view'],
   registrar: ['students.view', 'students.edit', 'enroll.manage', 'sections.manage', 'subjects.manage', 'grades.view', 'reports.view'],
   cashier: ['students.view', 'billing.view', 'fees.manage', 'charges.manage', 'payments.receive', 'bills.generate', 'reports.finance'],
-  teacher: ['students.view', 'attendance.take', 'grades.encode', 'grades.view'],
+  teacher: ['students.view', 'attendance.take', 'conduct.encode', 'grades.encode', 'grades.view'],
   parent: ['students.view', 'grades.view', 'billing.view'],
 };
 // Teachers and parents only ever see their own students, so school-wide permissions cannot be given to them.

@@ -3,6 +3,7 @@ import { feeTotal, S, api, can, html, icon, on, guard, toast, field, readForm, w
 import { accountView } from './money.js';
 import { reportCards, gradeTable } from './academics.js';
 import { attendanceTab } from './attendance.js';
+import { conductTable, conductKey } from './conduct.js';
 
 async function home(el) {
   const d = await api('home'); const s = d.stats; const first = S.user.full_name.split(' ')[0]; const hour = new Date().getHours(); const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
@@ -60,7 +61,7 @@ async function student(el, id, tab = 'info') {
 }
 async function gradesTab(box, s) {
   const cards = await api('report.history', { student_id: s.id });
-  box.innerHTML = html`<p class="muted">Grades appear here after the Principal approves them.</p>${cards.length ? cards.map((c) => html`<div class="panel flush"><div class="panelhead"><h2>${c.grade}${c.section ? ` - ${c.section}` : ''}, School Year ${c.sy}</h2><button class="btn small" data-print="${c.id}">${icon('print')} Print report card</button></div><div style="height:.8rem"></div>${gradeTable(c)}</div>`) : html`<div class="panel empty"><p>No grades on record yet.</p></div>`}`;
+  box.innerHTML = html`<p class="muted">Grades appear here after the Principal approves them.</p>${cards.length ? cards.map((c) => html`<div class="panel flush"><div class="panelhead"><h2>${c.grade}${c.section ? ` - ${c.section}` : ''}, School Year ${c.sy}</h2><button class="btn small" data-print="${c.id}">${icon('print')} Print report card</button></div><div style="height:.8rem"></div>${gradeTable(c)}${c.conduct ? html`<div class="panelhead" style="padding-top:1.4rem"><h2>Conduct</h2></div><div style="height:.8rem"></div>${conductTable(c)}<p class="muted small pad" style="margin:0">${conductKey(c.conduct.scale)}</p>` : ''}</div>`) : html`<div class="panel empty"><p>No grades on record yet.</p></div>`}`;
   on(box, 'click', '[data-print]', (b) => reportCards([cards.find((c) => c.id === Number(b.dataset.print))]));
 }
 

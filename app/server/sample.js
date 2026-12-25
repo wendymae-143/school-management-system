@@ -68,6 +68,9 @@ function load(adminId) {
   const g4classes = C.all('SELECT c.id FROM classes c JOIN subjects j ON j.id=c.subject_id WHERE c.section_id=? ORDER BY j.sort', sections[4]).map((c) => c.id);
   g4classes.slice(0, 3).forEach((id) => { fill(id, 2); send(id, 2); }); api['grades.decide'].fn(ctx.principal, { class_id: g4classes[0], term: 2, decision: 'approve' }); api['grades.decide'].fn(ctx.principal, { class_id: g4classes[2], term: 2, decision: 'return', note: 'Please check the Term Exam scores. Two of them look too low.' });
   fill(g4classes[4], 2, 2);
+  // Conduct: Term 1 is approved for everyone, and Grade 4 has started Term 2.
+  const items = C.all('SELECT id FROM conduct_items WHERE active=1 ORDER BY sort').map((i) => i.id); const behave = (id) => { const t = talent.get(id) + (rnd() - 0.4) * 0.3; return t > 0.82 ? 'AO' : t > 0.7 ? 'SO' : 'RO'; };
+  for (const x of sections) { const adv = as(C.one('SELECT adviser_id a FROM sections WHERE id=?', x).a); for (const e of C.all("SELECT id FROM enrollments WHERE section_id=? AND status='enrolled'", x)) items.forEach((i, n) => { api['conduct.save'].fn(adv, { section_id: x, term: 1, enrollment_id: e.id, item_id: i, mark: behave(e.id) }); if (x === sections[4] && n < 2) api['conduct.save'].fn(adv, { section_id: x, term: 2, enrollment_id: e.id, item_id: i, mark: behave(e.id) }); }); api['conduct.submit'].fn(adv, { section_id: x, term: 1 }); api['conduct.decide'].fn(ctx.principal, { section_id: x, term: 1, decision: 'approve' }); }
   C.insert('announcements', { title: 'Classes resume after the holidays', body: 'Classes begin again in January. Please check that your child has a complete uniform and school ID.', posted_on: today });
   C.insert('announcements', { title: 'Parents can now see report cards online', body: 'Sign up for a parent account on this page. The school office will check and approve your account.', posted_on: today });
 }

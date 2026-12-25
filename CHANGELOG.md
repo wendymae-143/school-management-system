@@ -1,5 +1,10 @@
 # Changes
 
+## 1.7.0 (2026-12-26)
+
+- Conduct grades: the class adviser grades each student every term, the Principal approves, and they appear on report cards and for parents
+- The school can choose what is graded and how: DepEd observed values, its own letters, or numbers (School settings > Conduct)
+
 ## 1.6.0 (2026-12-26)
 
 - Bills are made automatically a set number of days (7 to start) before each date in the student's payment schedule
