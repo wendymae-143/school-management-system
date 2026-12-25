@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.1 (2026-12-25)
+
+- The update address is already filled in, so automatic updates work without any setup
+
 ## 1.2.0 (2026-12-25)
 
 - The system updates itself from GitHub when the main computer has internet
