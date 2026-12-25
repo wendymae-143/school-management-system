@@ -1,5 +1,12 @@
 # Changes
 
+## 1.2.0 (2026-12-25)
+
+- The system updates itself from GitHub when the main computer has internet
+- Each update is tried on a copy of the records first, a backup is saved, and a version that fails is undone
+- Open screens refresh by themselves, without losing what someone is typing
+- New page: School settings > Updates
+
 ## 1.1.0 (2026-12-25)
 
 - Teachers only see the grade level where they are the class adviser

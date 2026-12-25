@@ -1,4 +1,4 @@
-import { S, api, html, icon, on, guard, toast, field, wireForm, formBox, crest, lines, day, can, head, closePrint, go } from './lib.js';
+import { S, api, html, icon, on, guard, toast, field, wireForm, formBox, crest, lines, day, can, head, closePrint, go, V, takeUpdate } from './lib.js';
 import * as people from './people.js';
 import * as academics from './academics.js';
 import * as money from './money.js';
@@ -83,7 +83,7 @@ function mustChange() {
 const PAGES = { ...people.pages, ...academics.pages, ...attendance.pages, ...money.pages, ...office.pages };
 let turn = 0;
 async function route() {
-  const mine = ++turn; closePrint(); document.querySelectorAll('dialog').forEach((d) => d.close());
+  const mine = ++turn; closePrint(); V.typing = false; if (takeUpdate()) return; document.querySelectorAll('dialog').forEach((d) => d.close());
   const path = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   try {
     if (!S.today) await refresh();
@@ -102,4 +102,8 @@ async function route() {
   } catch (e) { app.innerHTML = html`<div class="loading"><p class="error">${e.message}</p><button class="btn main" id="again">Try again</button></div>`; document.getElementById('again').onclick = () => location.reload(); }
 }
 window.addEventListener('hashchange', route);
+app.addEventListener('input', (e) => { if (e.target.type !== 'search') V.typing = true; });
+const look = async () => { try { await api('app.version'); } catch { /* it may be starting again */ } takeUpdate(); };
+setInterval(look, 30e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); });
+try { if (sessionStorage.getItem('updated')) { sessionStorage.removeItem('updated'); setTimeout(() => toast('The system was updated to the newest version'), 600); } } catch { /* no message */ }
 route();

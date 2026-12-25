@@ -200,6 +200,7 @@ function backup(tag) {
   for (const f of files.slice(0, Math.max(0, files.length - 40))) fs.rmSync(path.join(BACKUP_DIR, f));
   return name;
 }
+const copyTo = (file) => db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
 const listBackups = () => fs.readdirSync(BACKUP_DIR).filter((f) => /^school-.*\.db$/.test(f)).sort().reverse()
   .map((name) => ({ name, size: fs.statSync(path.join(BACKUP_DIR, name)).size, at: today(fs.statSync(path.join(BACKUP_DIR, name)).mtime) }));
 
@@ -221,4 +222,4 @@ function restore(file) {
 
 open();
 module.exports = { usualTermEnds, wasUpgraded: () => upgraded, AppError, need, one, all, run, insert, update, tx, today, now, peso, nextNo, getSetting, setSetting, currentSY, log, text, date, cents, pick, whole,
-  backup, listBackups, restore, BACKUP_DIR, DATA_DIR, close: () => db.close() };
+  backup, copyTo, listBackups, restore, BACKUP_DIR, DATA_DIR, close: () => db.close() };

@@ -1,11 +1,11 @@
 {
   "name": "school-management-system",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Offline school management system for an elementary school",
   "engines": { "node": ">=22.13" },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning app/server/server.js",
-    "test": "node --disable-warning=ExperimentalWarning tests/run.mjs"
+    "test": "node --disable-warning=ExperimentalWarning tests/run.mjs && node --disable-warning=ExperimentalWarning tests/updates.mjs"
   }
 }

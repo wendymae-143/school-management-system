@@ -5,6 +5,7 @@ const A = require('./access');
 const G = require('./grading');
 const { account, olderBalance } = require('./billing');
 const T = require('./attendance');
+const U = require('./updates');
 const { need, one, all, run, insert, update, today, now, peso, text, date, cents, pick, whole, log, currentSY } = C;
 
 const api = {};
@@ -630,6 +631,13 @@ def('settings.save', 'settings.manage', ({ user }, a) => {
   if ('logo' in a) C.setSetting('logo', image(a.logo, 'logo')); if ('photo' in a) C.setSetting('photo', image(a.photo, 'photo'));
   if ('color' in a) C.setSetting('color', pick(a.color, ['green', 'blue', 'maroon', 'purple', 'brown'], 'School color'));
   for (const k of ['enrollment_open', 'pay_before_confirm']) if (k in a) C.setSetting(k, bool(a[k])); log(user, 'Changed school settings'); return { ok: true };
+});
+def('updates.get', 'settings.manage', ({ local }) => ({ ...U.info(), local }));
+def('updates.save', 'settings.manage', ({ user, local }, a) => {
+  need(local, 'For safety, the update settings can only be changed on the main computer.', 403); const x = { auto: Boolean(bool(a.auto)) };
+  if ('repo' in a) { const r = String(a.repo || '').trim().replace(/^https?:\/\/(www\.)?github\.com\//i, '').replace(/(\.git)?\/?$/, ''); need(!r || /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(r), 'Please type the GitHub address like this: name/school-management-system'); x.repo = r; x.bad = []; }
+  if (a.token) { x.token = text(a.token, 'Key', { max: 300 }); need(/^[A-Za-z0-9_]+$/.test(x.token), 'The key does not look right. Please copy it again.'); } if (bool(a.remove_token)) x.token = '';
+  U.save(x); log(user, 'Changed the update settings'); return { ok: true };
 });
 def('announcements.save', 'settings.manage', ({ user }, a) => { const r = { title: text(a.title, 'Title', { required: true, max: 100 }), body: text(a.body, 'Message', { required: true, max: 1000 }), posted_on: date(a.posted_on || today(), 'Date') }; if (a.id) update('announcements', get('announcements', a.id, 'The announcement').id, r); else insert('announcements', r); log(user, `Posted announcement: ${r.title}`); return { ok: true }; });
 def('announcements.remove', 'settings.manage', (_, a) => { run('DELETE FROM announcements WHERE id=?', Number(a.id)); return { ok: true }; });

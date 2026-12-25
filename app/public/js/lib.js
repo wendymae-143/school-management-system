@@ -25,11 +25,19 @@ export async function api(name, args = {}) {
   let r; let data;
   try { r = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-School-App': '1' }, body: args instanceof Blob ? args : JSON.stringify(args) }); data = await r.json(); }
   catch { throw new Error('The school system is not answering. Please check that the main computer is on and the school system window is open.'); }
+  sameVersion(r.headers.get('X-App-Version'));
   if (!r.ok) {
     if (r.status === 401 && S.user) { S.user = null; document.querySelectorAll('dialog').forEach((d) => d.remove()); location.hash = '#/login'; toast('You were logged out. Please log in again.', true); }
     throw new Error(data.error || 'Something went wrong. Please try again.');
   }
   return data;
+}
+// After an update, the page opens again by itself with the new version. If someone is typing, it waits until they finish.
+export const V = { seen: null, changed: false, typing: false };
+export function sameVersion(v) { if (!v) return; V.seen ||= v; if (v !== V.seen) V.changed = true; }
+export function takeUpdate() {
+  if (!V.changed) return false; if (V.typing || document.querySelector('dialog') || document.body.classList.contains('printing')) return false;
+  try { sessionStorage.setItem('updated', '1'); } catch { /* only for the message */ } location.reload(); return true;
 }
 export function toast(text, bad) {
   const t = document.createElement('div'); t.className = 'toast' + (bad ? ' bad' : ''); t.innerHTML = html`${icon(bad ? 'alert' : 'check')}<span>${text}</span>`;

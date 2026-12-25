@@ -1,5 +1,5 @@
 // Daily attendance, the monthly sheet, and one student's attendance
-import { S, api, can, html, icon, on, guard, toast, field, ask, table, head, tabs, badge, day, monthName, count, reload, printPages, letterhead } from './lib.js';
+import { V, S, api, can, html, icon, on, guard, toast, field, ask, table, head, tabs, badge, day, monthName, count, reload, printPages, letterhead } from './lib.js';
 
 const weekday = (d) => { const [y, m, n] = d.split('-').map(Number); return new Date(y, m - 1, n).toLocaleDateString('en-US', { weekday: 'long' }); };
 const shift = (d, by) => { let t = Date.parse(d + 'T00:00:00Z'); do t += by * 864e5; while ([0, 6].includes(new Date(t).getUTCDay())); return new Date(t).toISOString().slice(0, 10); };
@@ -31,7 +31,7 @@ async function daily(el, id, when) {
   }));
   el.querySelector('.filters').addEventListener('submit', (e) => e.preventDefault());
   on(el, 'click', '.filters a', async (a, e) => { if (!dirty) return; e.preventDefault(); if (await leave()) location.hash = a.getAttribute('href'); });
-  on(el, 'click', '[data-save]', guard(async (b) => { b.disabled = true; try { await api('attendance.save', { section_id: x.id, day: d.day, rows: read() }); dirty = false; toast(`Attendance saved for ${day(d.day)}`); reload(); } finally { b.disabled = false; } }));
+  on(el, 'click', '[data-save]', guard(async (b) => { b.disabled = true; try { await api('attendance.save', { section_id: x.id, day: d.day, rows: read() }); dirty = false; V.typing = false; toast(`Attendance saved for ${day(d.day)}`); reload(); } finally { b.disabled = false; } }));
   on(el, 'click', '[data-clear]', guard(async () => { if (await ask({ title: 'Remove attendance for this day?', text: `The saved attendance for ${day(d.day)} will be deleted.`, ok: 'Remove', danger: true })) { await api('attendance.clear', { section_id: x.id, day: d.day }); toast('Attendance removed'); reload(); } }));
 }
 

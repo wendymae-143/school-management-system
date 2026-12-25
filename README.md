@@ -32,10 +32,12 @@ The `data` folder has private information about children and families. `.gitigno
 ## Making a change
 
 1. Edit the files and restart the app.
-2. Run `npm test`. It needs the `v1.0.0` tag, which a normal clone includes.
-3. Add a line to `CHANGELOG.md` and raise the version in `package.json`.
-4. Commit and push.
+2. Raise the version in **both** `app/version.json` and `package.json`, and add a line to `CHANGELOG.md`.
+3. Run `npm test`. It needs the `v1.0.0` tag, which a normal clone includes.
+4. Commit and push to the main branch.
 
-## Updating a school's computer
+**Pushing a higher version to the main branch installs it at every school that uses this address, usually within 10 minutes.** A push without a higher version in `app/version.json` changes nothing for them. Protect the GitHub account with two-step verification.
 
-Close the system, replace only the `app` folder, and start it again. Keep the `data` folder.
+## How updates work
+
+`app/server/updates.js` checks the newest commit every 10 minutes. If the version is higher, it downloads the project, takes only the `app` folder, starts it on a copy of the records, saves a backup, replaces `app` and restarts. `app/server/server.js` is the small starter that restarts the system, and it goes back to the previous version if the new one crashes. A copy with a `.git` folder never updates itself.

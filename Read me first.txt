@@ -41,6 +41,11 @@ Everything is in the "data" folder. Do not delete it. The system makes a copy
 every day in data/backups. Every week, also download a backup to a USB drive
 from School settings > Backup.
 
+UPDATES
+Go to School settings > Updates on the main computer and type the update address.
+After that, new versions install by themselves when there is internet. Your
+records are kept, and a backup is saved before every update.
+
 IF THE ADMIN FORGETS THE PASSWORD
 Double-click "Reset Admin Password" on the main computer.
 
