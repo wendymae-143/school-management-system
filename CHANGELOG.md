@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.1 (2026-12-25)
+
+- Fees can be filtered by grade level, with the total added at enrollment
+
 ## 1.3.0 (2026-12-25)
 
 - Activity types in class records: quiz, assignment, seatwork, essay, recitation, project, performance and more, named by themselves (Quiz 1, Quiz 2)
