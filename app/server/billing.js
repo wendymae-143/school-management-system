@@ -1,6 +1,6 @@
 'use strict';
 // Student accounts: what is owed, what is paid, and what is due by a given date. All amounts are whole centavos.
-const { one, all, today } = require('./core');
+const { one, all, today, getSetting } = require('./core');
 
 function account(enrollmentId, asOf = today()) {
   const e = one(`SELECT e.*, sy.name sy, g.name grade, x.name section, p.name plan, p.schedule FROM enrollments e JOIN school_years sy ON sy.id=e.sy_id
@@ -29,23 +29,33 @@ function account(enrollmentId, asOf = today()) {
   const dated = live.filter((c) => c.due_date);
   const planTotal = Math.max(0, sum(live.filter((c) => !c.due_date)) - discount);
   let extra = Math.max(0, discount - sum(live.filter((c) => !c.due_date)));
-  const lines = []; let run = 0; let pct = 0;
-  // A student who enrolls late owes the earlier payments on the day of enrollment, not before it.
+  // A student who enrolls late has missed some dates of the payment plan. The school chooses what happens then.
   const started = e.created_at.slice(0, 10);
-  const schedule = e.schedule ? JSON.parse(e.schedule).map((s) => ({ ...s, date: s.date < started ? started : s.date })) : [{ label: 'Full payment', date: started, percent: 100 }];
-  schedule.forEach((s, i) => {
+  let plan = e.schedule ? JSON.parse(e.schedule) : [{ label: 'Full payment', date: started, percent: 100 }];
+  const missed = plan.filter((s) => s.date < started); const ahead = plan.filter((s) => s.date >= started); const rule = getSetting('late_rule', 'catchup');
+  if (missed.length) {
+    if (rule === 'left' && ahead.length) plan = ahead;
+    else if (rule === 'day' && ahead.length) plan = ahead[0].date === started ? ahead : [{ label: 'Enrollment day', date: started, percent: ahead.reduce((t, s) => t + s.percent, 0) / ahead.length }, ...ahead];
+    else plan = [{ label: missed.length > 1 ? 'Payments up to enrollment day' : missed[0].label, date: started, percent: missed.reduce((t, s) => t + s.percent, 0) }, ...ahead];
+  }
+  const whole = plan.reduce((t, s) => t + s.percent, 0); const lines = []; let run = 0; let pct = 0;
+  plan.forEach((s, i) => {
     pct += s.percent;
-    const upTo = i === schedule.length - 1 ? planTotal : Math.round((planTotal * pct) / 100);
+    const upTo = i === plan.length - 1 ? planTotal : Math.round((planTotal * pct) / whole);
     if (upTo - run > 0) lines.push({ label: s.label, date: s.date, amount: upTo - run });
     run = upTo;
   });
-  // Payments whose dates had passed before enrollment are shown as one line, not many lines due on the same day.
-  const past = lines.filter((l) => l.date === started);
-  if (past.length > 1) { lines.splice(0, past.length, { label: 'Payments up to enrollment day', date: started, amount: past.reduce((t, l) => t + l.amount, 0) }); }
-  for (const c of dated) { const cut = Math.min(extra, c.amount); extra -= cut; if (c.amount - cut > 0) lines.push({ label: c.name, date: c.due_date, amount: c.amount - cut }); }
-  lines.sort((a, b) => a.date.localeCompare(b.date));
-  let money = paid;
-  for (const l of lines) { l.paid = Math.min(money, l.amount); money -= l.paid; l.status = l.paid === l.amount ? 'Paid' : l.date < asOf ? 'Overdue' : l.paid ? 'Partly paid' : 'Not yet due'; if (l.date === asOf && l.paid < l.amount) l.status = 'Due today'; }
+  for (const c of dated) { const cut = Math.min(extra, c.amount); extra -= cut; if (c.amount - cut > 0) lines.push({ label: c.name, date: c.due_date, amount: c.amount - cut, charge_id: c.id }); }
+  // On the same day, separate fees such as registration come before the payment plan.
+  lines.sort((x, y) => x.date.localeCompare(y.date) || Boolean(y.charge_id) - Boolean(x.charge_id));
+
+  // Match payments to what they paid: first the ones made for something specific, then the rest from the earliest due date.
+  for (const l of lines) l.paid = 0;
+  const good = payments.filter((p) => !p.voided_at); const left = new Map(good.map((p) => [p, p.amount])); for (const p of payments) p.covers = [];
+  const put = (p, list) => { for (const l of list) { const x = Math.min(left.get(p), l.amount - l.paid); if (x <= 0) continue; l.paid += x; left.set(p, left.get(p) - x); p.covers.push({ label: l.label, amount: x, separate: Boolean(l.charge_id) }); } };
+  for (const p of good) if (p.purpose) put(p, lines.filter((l) => (p.purpose === 'plan' ? !l.charge_id : p.purpose === 'c' + l.charge_id)));
+  for (const p of good) put(p, lines);
+  for (const l of lines) { l.status = l.paid === l.amount ? 'Paid' : l.date < asOf ? 'Overdue' : l.date === asOf ? 'Due today' : l.paid ? 'Partly paid' : 'Not yet due'; }
   const owed = (test) => lines.filter(test).reduce((t, l) => t + l.amount - l.paid, 0);
   const next = lines.find((l) => l.paid < l.amount && l.date > asOf);
   delete e.schedule;
@@ -57,4 +67,6 @@ function account(enrollmentId, asOf = today()) {
 function olderBalance(studentId, exceptEnrollmentId) {
   return all("SELECT id FROM enrollments WHERE student_id=? AND id<>? AND status<>'cancelled'", studentId, exceptEnrollmentId).reduce((t, e) => t + account(e.id).balance, 0);
 }
-module.exports = { account, olderBalance };
+// Short words for receipts: "Registration Fee; School fees"
+const coversText = (p) => [...new Set((p.covers || []).map((c) => (c.separate ? c.label : 'School fees')))].join('; ');
+module.exports = { coversText, account, olderBalance };

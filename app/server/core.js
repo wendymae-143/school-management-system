@@ -121,6 +121,13 @@ function open() {
   db.exec(SCHEMA);
   addAttendance();
   addTransmutation();
+  addPurpose();
+}
+// Version 1.4: fees paid in full upon enrollment, and what each payment was for.
+function addPurpose() {
+  if (db.prepare('PRAGMA table_info(payments)').all().some((c) => c.name === 'purpose')) return;
+  if (db.prepare('SELECT COUNT(*) n FROM users').get().n) backup('before-update');
+  tx(() => db.exec('ALTER TABLE fees ADD COLUMN at_enrollment INTEGER NOT NULL DEFAULT 0; ALTER TABLE payments ADD COLUMN purpose TEXT; ALTER TABLE payments ADD COLUMN for_text TEXT;'));
 }
 // Version 1.3: the school's own transmutation table, and activity types such as Quiz or Assignment.
 function addTransmutation() {

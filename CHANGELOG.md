@@ -1,5 +1,12 @@
 # Changes
 
+## 1.4.0 (2026-12-25)
+
+- A payment made on the day a separate fee is due, such as registration, now counts for that fee first
+- Payments, receipts and statements show what each payment was for, and the cashier can choose it
+- Fees can be marked as paid in full upon enrollment, so they stay out of the monthly payments
+- The school can choose how students who enroll late pay (Fees and discounts > Payment plans)
+
 ## 1.3.1 (2026-12-25)
 
 - Fees can be filtered by grade level, with the total added at enrollment
