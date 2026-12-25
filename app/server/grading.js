@@ -27,7 +27,8 @@ function parts(subject) {
 const EXAM = { ST1: 30, ST2: 30, TE: 40 };
 
 // scores: Map of assessment id -> { score, excused }
-function compute(subject, assessments, scores, method) {
+// att: { score, weight } when the school counts attendance in the term grade; the other parts then share what is left.
+function compute(subject, assessments, scores, method, att = null) {
   let missing = 0; let sum = 0; let used = 0; const shown = {};
   for (const p of parts(subject)) {
     const items = assessments.filter((a) => (p.part === 'EX' ? EXAM[a.part] : a.part === p.part && (!p.domain || a.domain === p.domain)));
@@ -44,8 +45,9 @@ function compute(subject, assessments, scores, method) {
     (shown[p.part] ||= []).push([percent, p.weight]);
   }
   const avg = (l) => (l ? clean(l.reduce((t, [x, w]) => t + x * w, 0) / l.reduce((t, [, w]) => t + w, 0)) : null);
-  const initial = used ? clean(sum / used) : null;
-  return { missing, initial, grade: initial == null ? null : convert(initial, method), ww: avg(shown.WW), pt: avg(shown.PT), ex: avg(shown.EX) };
+  let initial = used ? clean(sum / used) : null;
+  const counts = Boolean(att && att.weight > 0); if (counts && att.score != null && initial != null) initial = clean((initial * (100 - att.weight) + att.score * att.weight) / 100);
+  return { missing, no_attendance: counts && att.score == null, initial, grade: initial == null ? null : convert(initial, method), ww: avg(shown.WW), pt: avg(shown.PT), ex: avg(shown.EX) };
 }
 
 // What the class still needs before grades can be sent to the principal

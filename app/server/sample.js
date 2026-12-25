@@ -30,7 +30,7 @@ function load(adminId) {
   const sections = levels.map((g, i) => C.insert('sections', { sy_id: y.id, grade_level_id: g.id, name: names[i], adviser_id: teachers[adviser[i]], room: 'Room ' + (101 + i), capacity: 35 }));
   syncClasses();
   const hours = ['7:30 - 8:20', '8:20 - 9:10', '9:30 - 10:20', '10:20 - 11:10', '1:00 - 1:50', '1:50 - 2:40', '2:40 - 3:30', '3:30 - 4:00'];
-  sections.forEach((x, i) => C.all('SELECT c.id FROM classes c JOIN subjects j ON j.id=c.subject_id WHERE c.section_id=? ORDER BY j.sort', x).forEach((c, k) => C.update('classes', c.id, { teacher_id: teachers[i >= 4 && k % 4 === 3 ? 6 : adviser[i]], schedule: `Mon to Fri, ${hours[k]}` })));
+  sections.forEach((x, i) => C.all('SELECT c.id FROM classes c JOIN subjects j ON j.id=c.subject_id WHERE c.section_id=? ORDER BY j.sort', x).forEach((c, k) => C.update('classes', c.id, { teacher_id: teachers[adviser[i]], schedule: `Mon to Fri, ${hours[k]}` })));
 
   const boys = ['Miguel', 'Gabriel', 'Joshua', 'Angelo', 'Nathan', 'Paolo', 'Rafael', 'Andrei', 'Lorenzo', 'Marco', 'Elijah', 'Santino', 'Jericho', 'Carlo', 'Emman', 'Tomas'];
   const girls = ['Sofia', 'Althea', 'Princess', 'Bianca', 'Jasmine', 'Andrea', 'Mikaela', 'Trisha', 'Hannah', 'Katrina', 'Isabel', 'Lia', 'Denise', 'Camille', 'Rhea', 'Tala'];
@@ -56,6 +56,7 @@ function load(adminId) {
   const parent = user('Bianca Reyes', 'parent', 'parent'); const g4 = made.filter((m) => m.level === 4); for (const m of [g4[1], made.filter((m) => m.level === 1)[2]]) C.insert('parent_students', { user_id: parent, student_id: m.student_id });
   api['charges.add'].fn(ctx.cashier, { enrollment_id: g4[1].id, name: 'Educational trip', category: 'Activities', amount: '1200', due_date: today }); void trip;
 
+  attendance();
   const talent = new Map(made.map((m) => [m.id, 0.70 + rnd() * 0.27]));
   const fill = (classId, term, skip = 0) => {
     const c = C.one('SELECT c.*, g.grading, j.sort FROM classes c JOIN sections x ON x.id=c.section_id JOIN grade_levels g ON g.id=x.grade_level_id JOIN subjects j ON j.id=c.subject_id WHERE c.id=?', classId); const list = C.all("SELECT id FROM enrollments WHERE section_id=? AND status='enrolled'", c.section_id);
@@ -70,4 +71,18 @@ function load(adminId) {
   C.insert('announcements', { title: 'Classes resume after the holidays', body: 'Classes begin again in January. Please check that your child has a complete uniform and school ID.', posted_on: today });
   C.insert('announcements', { title: 'Parents can now see report cards online', body: 'Sign up for a parent account on this page. The school office will check and approve your account.', posted_on: today });
 }
-module.exports = { load, PASSWORD };
+// Made-up attendance for the made-up students only (recognized by their practice phone numbers).
+function attendance() {
+  const y = C.currentSY(); if (!y || C.getSetting('practice') !== '1') return; const today = C.today(); let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const list = C.all("SELECT e.id, e.section_id, x.adviser_id FROM enrollments e JOIN sections x ON x.id=e.section_id JOIN students s ON s.id=e.student_id JOIN users u ON u.id=x.adviser_id AND u.is_sample=1 WHERE e.sy_id=? AND e.status='enrolled' AND s.guardian_phone LIKE '0918 555 0%' AND CAST(substr(s.student_no,6) AS INTEGER) <= 200 ORDER BY e.id", y.id);
+  const from = Date.parse(y.start_date + 'T00:00:00Z'); const end = y.end_date < today ? y.end_date : today; const christmas = `${y.start_date.slice(0, 4)}-12-18`; const back = `${Number(y.start_date.slice(0, 4)) + 1}-01-04`;
+  for (let t = from; ; t += 864e5) { const d = new Date(t); const day = d.toISOString().slice(0, 10); if (day > end || day === today) break; if ([0, 6].includes(d.getUTCDay()) || (day > christmas && day < back)) continue;
+    list.forEach((e, i) => { const often = i % 23 === 9 ? 0.26 : 0.03; const r = rnd(); const mark = r < often ? 'A' : r < often + 0.05 ? 'L' : 'P'; C.run('INSERT OR IGNORE INTO attendance (enrollment_id,day,mark,note,section_id,saved_by,saved_at) VALUES (?,?,?,?,?,?,?)', e.id, day, mark, mark === 'A' && r < often / 2 ? 'Fever' : null, e.section_id, e.adviser_id, day + ' 07:45:00'); }); }
+}
+// Practice data made by the first version: add attendance and give each class to its adviser.
+function refresh() {
+  if (C.getSetting('practice') !== '1') return;
+  C.run("UPDATE classes SET teacher_id=(SELECT adviser_id FROM sections x WHERE x.id=classes.section_id) WHERE teacher_id IN (SELECT id FROM users WHERE is_sample=1 AND role='teacher') AND section_id IN (SELECT x.id FROM sections x JOIN users u ON u.id=x.adviser_id WHERE u.is_sample=1)");
+  attendance();
+}
+module.exports = { load, refresh, PASSWORD };

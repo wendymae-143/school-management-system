@@ -8,6 +8,8 @@ const C = require('./core');
 const A = require('./access');
 const { api } = require('./api');
 
+if (C.wasUpgraded()) { C.tx(() => require('./sample').refresh()); console.log('\n  The system was updated. Your records are kept, and a backup was saved first.'); }
+
 const PORT = Number(process.env.PORT) || 4321;
 const PUBLIC = path.join(__dirname, '..', 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };

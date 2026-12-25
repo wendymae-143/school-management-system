@@ -4,6 +4,7 @@ const C = require('./core');
 const A = require('./access');
 const G = require('./grading');
 const { account, olderBalance } = require('./billing');
+const T = require('./attendance');
 const { need, one, all, run, insert, update, today, now, peso, text, date, cents, pick, whole, log, currentSY } = C;
 
 const api = {};
@@ -24,8 +25,9 @@ const isSetUp = () => Boolean(one("SELECT 1 ok FROM users WHERE role='admin'"));
 def('app.start', 'public', ({ user }) => ({
   ready: isSetUp(), school: { ...school(), sy_name: currentSY()?.name || '' }, roles: A.ROLES, practice: C.getSetting('practice') === '1', today: today(),
   user: user && { id: user.id, full_name: user.full_name, role: user.role, must_change: user.must_change, perms: [...user.perms],
-    teaches: Boolean(one('SELECT 1 ok FROM sections x LEFT JOIN classes c ON c.section_id=x.id WHERE x.adviser_id=? OR c.teacher_id=?', user.id, user.id)) },
-  school_years: user ? all('SELECT id,name,start_date,end_date,terms,grading,is_current FROM school_years ORDER BY name DESC') : [], sy: user ? currentSY() : null,
+    teaches: Boolean(one('SELECT 1 ok FROM sections x LEFT JOIN classes c ON c.section_id=x.id WHERE x.adviser_id=? OR c.teacher_id=?', user.id, user.id)),
+    advises: all('SELECT x.id, x.name, g.name grade FROM sections x JOIN grade_levels g ON g.id=x.grade_level_id JOIN school_years y ON y.id=x.sy_id WHERE y.is_current=1 AND x.adviser_id=? ORDER BY g.sort, x.name', user.id) },
+  school_years: user ? all('SELECT * FROM school_years ORDER BY name DESC') : [], sy: user ? currentSY() : null,
   grades: all('SELECT id,name,grading FROM grade_levels ORDER BY sort'),
   marks: G.MARKS,
 }));
@@ -93,9 +95,9 @@ def('home', null, ({ user }) => {
     task(count("SELECT COUNT(*) n FROM enrollments WHERE sy_id=? AND status='pending'", y.id), 'student is waiting for enrollment confirmation', 'students are waiting for enrollment confirmation', '#/enrollment', 'Confirm enrollment');
     task(count("SELECT COUNT(*) n FROM enrollments WHERE sy_id=? AND status='enrolled' AND section_id IS NULL", y.id), 'enrolled student has no section yet', 'enrolled students have no section yet', '#/enrollment/nosection', 'Assign sections');
   }
-  if (has(user, 'sections.manage')) task(count('SELECT COUNT(*) n FROM classes c JOIN sections x ON x.id=c.section_id JOIN subjects j ON j.id=c.subject_id WHERE x.sy_id=? AND c.teacher_id IS NULL AND j.active=1', y.id), 'class has no teacher yet', 'classes have no teacher yet', '#/sections', 'Assign teachers');
+  if (has(user, 'sections.manage')) task(count('SELECT COUNT(*) n FROM classes c JOIN sections x ON x.id=c.section_id JOIN subjects j ON j.id=c.subject_id WHERE x.sy_id=? AND j.active=1 AND NOT ' + A.CAN_OPEN, y.id), 'subject has no teacher who can open it', 'subjects have no teacher who can open them', '#/sections', 'Assign teachers');
   if (has(user, 'grades.approve')) task(count("SELECT COUNT(*) n FROM submissions b JOIN classes c ON c.id=b.class_id JOIN sections x ON x.id=c.section_id WHERE b.status='submitted' AND x.sy_id=?", y.id), 'class has grades waiting for your approval', 'classes have grades waiting for your approval', '#/approve', 'Check grades');
-  if (has(user, 'grades.encode')) task(count("SELECT COUNT(*) n FROM submissions b JOIN classes c ON c.id=b.class_id JOIN sections x ON x.id=c.section_id WHERE b.status='returned' AND x.sy_id=? AND c.teacher_id=?", y.id, user.id), 'class was returned to you for correction', 'classes were returned to you for correction', '#/classes', 'See my classes');
+  if (has(user, 'grades.encode')) task(count("SELECT COUNT(*) n FROM submissions b JOIN classes c ON c.id=b.class_id JOIN sections x ON x.id=c.section_id WHERE b.status='returned' AND x.sy_id=? AND c.teacher_id=? AND " + A.CAN_OPEN, y.id, user.id), 'class was returned to you for correction', 'classes were returned to you for correction', '#/classes', 'See my classes');
   if (['admin', 'principal', 'registrar'].includes(user.role)) {
     out.byGrade = all(`SELECT g.name, COUNT(e.id) n, SUM(CASE WHEN s.sex='M' THEN 1 ELSE 0 END) boys, SUM(CASE WHEN s.sex='F' THEN 1 ELSE 0 END) girls FROM grade_levels g
       LEFT JOIN enrollments e ON e.grade_level_id=g.id AND e.sy_id=? AND e.status='enrolled' LEFT JOIN students s ON s.id=e.student_id GROUP BY g.id ORDER BY g.sort`, y.id);
@@ -113,7 +115,7 @@ def('home', null, ({ user }) => {
     out.children = all(`SELECT s.id, ${NAME} name FROM students s JOIN parent_students p ON p.student_id=s.id WHERE p.user_id=? ORDER BY ${BYNAME}`, user.id).map((s) => {
       const e = one("SELECT e.id,e.status,g.name grade,x.name section FROM enrollments e JOIN grade_levels g ON g.id=e.grade_level_id LEFT JOIN sections x ON x.id=e.section_id WHERE e.student_id=? AND e.sy_id=? AND e.status<>'cancelled'", s.id, y.id);
       const ac = e && has(user, 'billing.view') ? account(e.id) : null;
-      return { ...s, enrollment: e, due_now: ac?.due_now, balance: ac?.balance, next_due: ac?.next_due };
+      return { ...s, enrollment: e, due_now: ac?.due_now, balance: ac?.balance, next_due: ac?.next_due, attendance: e?.status === 'enrolled' && has(user, 'grades.view') ? T.count(e.id, y.start_date, y.end_date) : null };
     });
   }
   if (has(user, 'settings.manage')) out.last_backup = C.listBackups()[0]?.at || null;
@@ -269,9 +271,9 @@ def('subjects.save', 'subjects.manage', ({ user }, a) => {
   syncClasses(); log(user, `Saved subject ${r.name} (${g.name})`); return { ok: true };
 });
 def('sections.list', ['sections.manage', 'enroll.manage', 'reports.view', 'bills.generate'], () => all(`SELECT x.*, g.name grade, u.full_name adviser, (SELECT COUNT(*) FROM enrollments e WHERE e.section_id=x.id AND e.status='enrolled') students,
-  (SELECT COUNT(*) FROM classes c JOIN subjects j ON j.id=c.subject_id WHERE c.section_id=x.id AND c.teacher_id IS NULL AND j.active=1) no_teacher
+  (SELECT COUNT(*) FROM classes c JOIN subjects j ON j.id=c.subject_id WHERE c.section_id=x.id AND NOT ${A.CAN_OPEN} AND j.active=1) no_teacher
   FROM sections x JOIN grade_levels g ON g.id=x.grade_level_id LEFT JOIN users u ON u.id=x.adviser_id WHERE x.sy_id=? ORDER BY g.sort, x.name`, sy().id));
-def('sections.teachers', 'sections.manage', () => all("SELECT id, full_name, role FROM users WHERE status='active' AND role IN ('teacher','principal','admin','registrar') ORDER BY role='teacher' DESC, full_name"));
+def('sections.teachers', 'sections.manage', () => all("SELECT id, full_name, role FROM users WHERE status='active' AND role IN ('teacher','principal','admin','registrar') ORDER BY role='teacher' DESC, full_name").map((u) => ({ ...u, advises: all('SELECT DISTINCT grade_level_id g FROM sections WHERE adviser_id=? AND sy_id=?', u.id, sy().id).map((r) => r.g) })));
 def('sections.save', 'sections.manage', ({ user }, a) => {
   const old = a.id ? get('sections', a.id, 'The section') : null; const y = sy(old?.sy_id); const g = get('grade_levels', old?.grade_level_id ?? a.grade_level_id, 'The grade level');
   const r = { name: text(a.name, 'Section name', { required: true, max: 40 }), room: text(a.room, 'Room', { max: 40 }), capacity: whole(a.capacity, 'Most students allowed', 1, 100), adviser_id: a.adviser_id ? get('users', a.adviser_id, 'The adviser').id : null };
@@ -289,7 +291,7 @@ def('sections.remove', 'sections.manage', ({ user }, a) => {
 function assertSection(user, id) {
   const x = one('SELECT x.*, g.name grade, g.grading, u.full_name adviser, y.name sy, y.terms FROM sections x JOIN grade_levels g ON g.id=x.grade_level_id JOIN school_years y ON y.id=x.sy_id LEFT JOIN users u ON u.id=x.adviser_id WHERE x.id=?', Number(id) || 0);
   need(x, 'The section was not found.', 404);
-  if (!['sections.manage', 'enroll.manage', 'reports.view'].some((p) => has(user, p))) need(x.adviser_id === user.id || one('SELECT 1 ok FROM classes WHERE section_id=? AND teacher_id=?', x.id, user.id), 'You can only open the sections you teach.', 403);
+  if (!['sections.manage', 'enroll.manage', 'reports.view'].some((p) => has(user, p))) need(user.role === 'teacher' && one(`SELECT 1 ok FROM sections x WHERE x.id=? AND ${A.TEACHER_SECTION}`, x.id, user.id, user.id, user.id), 'You can only open the grade level where you are the adviser.', 403);
   return x;
 }
 const roster = (sectionId) => all(`SELECT e.id enrollment_id, s.id student_id, s.student_no, s.lrn, s.sex, s.birthdate, ${NAME} name, s.guardian_name, s.guardian_phone FROM enrollments e JOIN students s ON s.id=e.student_id WHERE e.section_id=? AND e.status='enrolled' ORDER BY s.sex='F', ${BYNAME}`, sectionId);
@@ -297,27 +299,28 @@ def('sections.get', 'students.view', ({ user }, a) => {
   need(user.role !== 'parent', 'This page is for school staff.', 403);
   const x = assertSection(user, a.id);
   x.students = roster(x.id);
-  x.classes = all('SELECT c.id, c.teacher_id, c.schedule, j.name subject, u.full_name teacher FROM classes c JOIN subjects j ON j.id=c.subject_id LEFT JOIN users u ON u.id=c.teacher_id WHERE c.section_id=? AND j.active=1 ORDER BY j.sort', x.id);
+  x.classes = all('SELECT c.id, c.teacher_id, c.schedule, j.name subject, u.full_name teacher, ' + A.CAN_OPEN + ' can_open FROM classes c JOIN sections x ON x.id=c.section_id JOIN subjects j ON j.id=c.subject_id LEFT JOIN users u ON u.id=c.teacher_id WHERE c.section_id=? AND j.active=1 ORDER BY j.sort', x.id);
   return x;
 });
 def('classes.save', 'sections.manage', ({ user }, a) => {
-  const c = get('classes', a.id, 'The class');
-  update('classes', c.id, { teacher_id: a.teacher_id ? get('users', a.teacher_id, 'The teacher').id : null, schedule: text(a.schedule, 'Schedule', { max: 100 }) }); log(user, 'Updated a class teacher or schedule'); return { ok: true };
+  const c = get('classes', a.id, 'The class'); const x = get('sections', c.section_id, 'The section'); const t = a.teacher_id ? get('users', a.teacher_id, 'The teacher') : null;
+  need(!t || t.role !== 'teacher' || A.advises(t.id, x.grade_level_id, x.sy_id), `${t?.full_name} is not an adviser in this grade level, so they could not open this class. Choose an adviser from this grade level.`);
+  update('classes', c.id, { teacher_id: t?.id ?? null, schedule: text(a.schedule, 'Schedule', { max: 100 }) }); log(user, 'Updated a class teacher or schedule'); return { ok: true };
 });
 
 // ===== Entering and approving grades =====
-const CLASS = `SELECT c.*, j.name subject, j.ww, j.pt, j.ex, j.by_domain, x.name section, x.adviser_id, x.sy_id, x.grade_level_id, g.name grade, g.grading, u.full_name teacher, y.terms, y.grading method, y.name sy
+const CLASS = `SELECT c.*, j.name subject, j.ww, j.pt, j.ex, j.by_domain, x.name section, x.adviser_id, x.sy_id, x.grade_level_id, g.name grade, g.grading, u.full_name teacher, y.terms, y.grading method, y.name sy, y.start_date, y.end_date, y.term_ends, y.att_weight, y.late_credit
   FROM classes c JOIN subjects j ON j.id=c.subject_id JOIN sections x ON x.id=c.section_id JOIN grade_levels g ON g.id=x.grade_level_id JOIN school_years y ON y.id=x.sy_id LEFT JOIN users u ON u.id=c.teacher_id`;
 function openClass(user, id, edit) {
   const c = one(CLASS + ' WHERE c.id=?', Number(id) || 0); need(c, 'The class was not found.', 404);
-  const mine = has(user, 'grades.encode') && (c.teacher_id === user.id || user.role === 'admin');
-  need(mine || (!edit && has(user, 'grades.approve')), 'You can only open the classes you teach.', 403);
+  const mine = has(user, 'grades.encode') && ((c.teacher_id === user.id && (user.role !== 'teacher' || A.advises(user.id, c.grade_level_id, c.sy_id))) || user.role === 'admin');
+  need(mine || (!edit && has(user, 'grades.approve')), user.role === 'teacher' ? 'You can only open your classes in the grade level where you are the adviser.' : 'You can only open the classes you teach.', 403);
   c.can_edit = mine; return c;
 }
 const sub = (classId, term) => one('SELECT * FROM submissions WHERE class_id=? AND term=?', classId, term);
 const editable = (s) => !s || s.status === 'returned';
 const termOf = (c, t) => whole(t, 'Term', 1, c.terms);
-def('classes.mine', 'grades.encode', ({ user }) => all(CLASS + ' WHERE x.sy_id=? AND j.active=1 AND (c.teacher_id=? OR ?=1) ORDER BY g.sort, x.name, j.sort', sy().id, user.id, user.role === 'admin' ? 1 : 0).map((c) => ({
+def('classes.mine', 'grades.encode', ({ user }) => all(CLASS + ' WHERE x.sy_id=? AND j.active=1 AND ((c.teacher_id=? AND ' + A.CAN_OPEN + ') OR ?=1) ORDER BY g.sort, x.name, j.sort', sy().id, user.id, user.role === 'admin' ? 1 : 0).map((c) => ({
   id: c.id, grade_level_id: c.grade_level_id, subject: c.subject, section: c.section, section_id: c.section_id, grade: c.grade, schedule: c.schedule, teacher: c.teacher, terms: c.terms,
   students: one("SELECT COUNT(*) n FROM enrollments WHERE section_id=? AND status='enrolled'", c.section_id).n, status: Array.from({ length: c.terms }, (_, i) => sub(c.id, i + 1)?.status || (one('SELECT 1 ok FROM assessments WHERE class_id=? AND term=?', c.id, i + 1) || one('SELECT 1 ok FROM letter_marks WHERE class_id=? AND term=?', c.id, i + 1) ? 'started' : 'none')) })));
 def('classes.advisory', 'students.view', ({ user }) => all("SELECT x.id, x.name, g.name grade, (SELECT COUNT(*) FROM enrollments e WHERE e.section_id=x.id AND e.status='enrolled') students FROM sections x JOIN grade_levels g ON g.id=x.grade_level_id WHERE x.sy_id=? AND x.adviser_id=?", sy().id, user.id));
@@ -327,11 +330,13 @@ function sheet(c, term) {
   const by = new Map();
   for (const r of all('SELECT z.* FROM scores z JOIN assessments q ON q.id=z.assessment_id WHERE q.class_id=? AND q.term=?', c.id, term)) { if (!by.has(r.enrollment_id)) by.set(r.enrollment_id, new Map()); by.get(r.enrollment_id).set(r.assessment_id, r); }
   const marks = new Map(all('SELECT enrollment_id, mark FROM letter_marks WHERE class_id=? AND term=?', c.id, term).map((r) => [r.enrollment_id, r.mark]));
+  const [from, to] = T.termRange(c, term);
   const rows = roster(c.section_id).map((s) => {
+    const att = T.count(s.enrollment_id, from, to, c.late_credit);
     const done = one('SELECT * FROM term_grades WHERE enrollment_id=? AND subject_id=? AND term=? AND class_id<>?', s.enrollment_id, c.subject_id, term, c.id); // moved here from another section
     const m = by.get(s.enrollment_id) || new Map();
-    const r = { enrollment_id: s.enrollment_id, name: s.name, sex: s.sex, from_other: done ? (done.grade ?? done.mark) : null };
-    if (c.grading === 'number') { r.scores = Object.fromEntries([...m].map(([k, v]) => [k, v.excused ? 'E' : v.score])); r.result = G.compute(c, list, m, c.method); } else r.mark = marks.get(s.enrollment_id) || null;
+    const r = { enrollment_id: s.enrollment_id, name: s.name, sex: s.sex, att, from_other: done ? (done.grade ?? done.mark) : null };
+    if (c.grading === 'number') { r.scores = Object.fromEntries([...m].map(([k, v]) => [k, v.excused ? 'E' : v.score])); r.result = G.compute(c, list, m, c.method, { score: att.score, weight: c.att_weight }); } else r.mark = marks.get(s.enrollment_id) || null;
     return r;
   });
   return { list, rows };
@@ -383,6 +388,7 @@ def('grades.submit', 'grades.encode', ({ user }, a) => {
   if (c.grading === 'number') {
     const gaps = G.setupGaps(c, list); need(!gaps.length, `Please add ${gaps.join(', ')} before sending.`);
     const short = todo.filter((r) => r.result.missing || r.result.grade == null); need(!short.length, `Some scores are still blank for ${short.length} student(s): ${short.slice(0, 4).map((r) => r.name).join('; ')}${short.length > 4 ? '; and others' : ''}. Type 0 if not submitted, or E if excused.`);
+    const noAtt = todo.filter((r) => r.result.no_attendance); need(!noAtt.length, `Attendance counts in the grade, but there is no attendance for Term ${term} yet for ${noAtt.length} student(s): ${noAtt.slice(0, 4).map((r) => r.name).join('; ')}. The class adviser should record it first.`);
   } else { const short = todo.filter((r) => !r.mark); need(!short.length, `${short.length} student(s) have no mark yet: ${short.slice(0, 4).map((r) => r.name).join('; ')}.`); }
   run("INSERT INTO submissions (class_id,term,status,submitted_at,submitted_by) VALUES (?,?,'submitted',?,?) ON CONFLICT(class_id,term) DO UPDATE SET status='submitted', submitted_at=excluded.submitted_at, submitted_by=excluded.submitted_by, note=NULL", c.id, term, now(), user.id);
   log(user, `Sent Term ${term} grades for approval: ${c.subject}, ${c.grade} - ${c.section}`); return { ok: true };
@@ -394,7 +400,7 @@ def('grades.decide', 'grades.approve', ({ user }, a) => {
   if (a.decision === 'approve') {
     need(s?.status === 'submitted', 'These grades are not waiting for approval.');
     for (const r of sheet(c, term).rows) if (r.from_other == null) {
-      need(c.grading === 'number' ? r.result.grade != null && !r.result.missing : r.mark, `${r.name} was added to this class and has no complete grade yet. Return this to the teacher.`);
+      need(c.grading === 'number' ? r.result.grade != null && !r.result.missing && !r.result.no_attendance : r.mark, `${r.name} was added to this class and has no complete grade yet. Return this to the teacher.`);
       run('INSERT INTO term_grades (enrollment_id,subject_id,term,class_id,initial,grade,mark) VALUES (?,?,?,?,?,?,?) ON CONFLICT(enrollment_id,subject_id,term) DO UPDATE SET class_id=excluded.class_id, initial=excluded.initial, grade=excluded.grade, mark=excluded.mark', r.enrollment_id, c.subject_id, term, c.id, r.result?.initial ?? null, r.result?.grade ?? null, r.mark ?? null);
     }
     run("UPDATE submissions SET status='approved', decided_at=?, decided_by=?, note=NULL WHERE class_id=? AND term=?", now(), user.id, c.id, term); log(user, 'Approved ' + what);
@@ -408,7 +414,7 @@ def('grades.decide', 'grades.approve', ({ user }, a) => {
 
 // ===== Report card =====
 function reportCard(enrollmentId) {
-  const e = one(`SELECT e.*, s.lrn, s.student_no, s.sex, s.birthdate, ${NAME} name, y.name sy, y.terms, g.name grade, g.grading, x.name section, u.full_name adviser FROM enrollments e JOIN students s ON s.id=e.student_id JOIN school_years y ON y.id=e.sy_id
+  const e = one(`SELECT e.*, s.lrn, s.student_no, s.sex, s.birthdate, ${NAME} name, y.name sy, y.terms, y.start_date, y.end_date, y.class_days, g.name grade, g.grading, x.name section, u.full_name adviser FROM enrollments e JOIN students s ON s.id=e.student_id JOIN school_years y ON y.id=e.sy_id
     JOIN grade_levels g ON g.id=e.grade_level_id LEFT JOIN sections x ON x.id=e.section_id LEFT JOIN users u ON u.id=x.adviser_id WHERE e.id=?`, enrollmentId);
   const got = all('SELECT * FROM term_grades WHERE enrollment_id=?', e.id);
   const subjects = all('SELECT id,name,active FROM subjects WHERE grade_level_id=? ORDER BY sort', e.grade_level_id).filter((j) => j.active || got.some((t) => t.subject_id === j.id));
@@ -419,8 +425,9 @@ function reportCard(enrollmentId) {
   });
   const complete = e.grading === 'number' && lines.length > 0 && lines.every((l) => l.final != null); const average = complete ? G.average(lines.map((l) => l.final)) : null;
   const failed = lines.filter((l) => l.final != null && l.final < G.PASSING).length;
-  return { ...e, lines, average, average_level: G.describe(average), honors: complete && average >= 90 && lines.every((l) => l.final >= 80),
-    result: !complete ? null : failed === 0 ? 'Promoted' : failed <= 2 ? 'For summer remedial classes' : 'Retained' };
+  const attendance = T.year(e.id, e);
+  return { ...e, lines, attendance, average, average_level: G.describe(average), honors: complete && average >= 90 && lines.every((l) => l.final >= 80),
+    result: !complete ? null : attendance.over ? 'For the School Head to decide (absent more than 20% of class days)' : failed === 0 ? 'Promoted' : failed <= 2 ? 'For summer remedial classes' : 'Retained' };
 }
 def('report.card', 'grades.view', ({ user }, a) => {
   const list = [];
@@ -428,6 +435,34 @@ def('report.card', 'grades.view', ({ user }, a) => {
   return list;
 });
 def('report.history', 'grades.view', ({ user }, a) => { A.assertReportCard(user, a.student_id); return all("SELECT e.id FROM enrollments e JOIN school_years y ON y.id=e.sy_id WHERE e.student_id=? AND e.status<>'cancelled' ORDER BY y.name DESC", Number(a.student_id)).map((e) => reportCard(e.id)); });
+
+// ===== Attendance =====
+const attSections = (user) => all(`SELECT x.id, x.name, x.adviser_id, g.name grade FROM sections x JOIN grade_levels g ON g.id=x.grade_level_id WHERE x.sy_id=? ${user.role === 'teacher' ? 'AND x.adviser_id=?' : ''} ORDER BY g.sort, x.name`, ...(user.role === 'teacher' ? [sy().id, user.id] : [sy().id]));
+function attSection(user, id) {
+  need(user.role !== 'parent', 'This page is for school staff.', 403); const list = attSections(user);
+  if (!id) return { list, x: list[0] || null }; const x = list.find((s) => s.id === Number(id)); need(x, user.role === 'teacher' ? 'You can only open the attendance of the section you advise.' : 'The section was not found.', 403); return { list, x };
+}
+const attDay = (y, d) => { date(d, 'Date'); need(d <= today(), 'Attendance cannot be recorded for a day that has not come yet.'); need(d >= y.start_date && d <= y.end_date, `Please choose a day inside School Year ${y.name}.`); return d; };
+def('attendance.open', 'attendance.take', ({ user }, a) => {
+  const y = sy(); const { list, x } = attSection(user, a.section_id); const last = today() < y.end_date ? today() : y.end_date;
+  if (!x) return { sections: list, section: null }; if (last < y.start_date) return { sections: list, section: x, before: y.start_date };
+  const day = attDay(y, a.day || last); const got = new Map(all('SELECT v.*, u.full_name who FROM attendance v JOIN enrollments e ON e.id=v.enrollment_id LEFT JOIN users u ON u.id=v.saved_by WHERE e.section_id=? AND v.day=?', x.id, day).map((r) => [r.enrollment_id, r]));
+  const rows = roster(x.id).map((s) => ({ enrollment_id: s.enrollment_id, student_id: s.student_id, name: s.name, sex: s.sex, mark: got.get(s.enrollment_id)?.mark || null, note: got.get(s.enrollment_id)?.note || '' })); const any = [...got.values()][0];
+  return { sections: list, section: x, day, first: y.start_date, last, rows, saved: any ? { at: any.saved_at, who: any.who } : null };
+});
+def('attendance.save', 'attendance.take', ({ user }, a) => {
+  const y = sy(); const { x } = attSection(user, a.section_id || -1); const day = attDay(y, a.day); const list = roster(x.id); need(list.length, 'This section has no students yet.'); const by = new Map((a.rows || []).map((r) => [Number(r.enrollment_id), r]));
+  for (const s of list) { const r = by.get(s.enrollment_id); need(r && Object.hasOwn(T.MARKS, r.mark), `Please choose Present, Late or Absent for ${s.name}.`); const note = r.mark === 'P' ? null : text(r.note, 'Reason', { max: 120 });
+    run('INSERT INTO attendance (enrollment_id,day,mark,note,section_id,saved_by,saved_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(enrollment_id,day) DO UPDATE SET mark=excluded.mark, note=excluded.note, section_id=excluded.section_id, saved_by=excluded.saved_by, saved_at=excluded.saved_at', s.enrollment_id, day, r.mark, note, x.id, user.id, now()); }
+  log(user, `Saved attendance of ${x.grade} - ${x.name} for ${day}`); return { ok: true };
+});
+def('attendance.clear', 'attendance.take', ({ user }, a) => { const { x } = attSection(user, a.section_id || -1); const n = run('DELETE FROM attendance WHERE enrollment_id IN (SELECT id FROM enrollments WHERE section_id=?) AND day=?', x.id, attDay(sy(), a.day)).changes; need(n, 'There is no saved attendance for this day.'); log(user, `Removed attendance of ${x.grade} - ${x.name} for ${a.day}`); return { ok: true }; });
+def('attendance.sheet', ['attendance.take', 'grades.view'], ({ user }, a) => {
+  const y = sy(); const { list, x } = attSection(user, a.section_id); const months = T.months(y); const m = months.includes(a.month) ? a.month : months.includes(today().slice(0, 7)) ? today().slice(0, 7) : months[0]; if (!x) return { sections: list, section: null };
+  const days = all('SELECT DISTINCT v.day FROM attendance v JOIN enrollments e ON e.id=v.enrollment_id WHERE e.section_id=? AND substr(v.day,1,7)=? ORDER BY v.day', x.id, m).map((r) => r.day);
+  return { sections: list, section: x, month: m, months, days, adviser: one('SELECT full_name FROM users WHERE id=?', x.adviser_id ?? 0)?.full_name || '', rows: roster(x.id).map((s) => { const t = T.year(s.enrollment_id, y); return { name: s.name, sex: s.sex, student_id: s.student_id, marks: Object.fromEntries(all('SELECT day, mark FROM attendance WHERE enrollment_id=? AND substr(day,1,7)=?', s.enrollment_id, m).map((r) => [r.day, r.mark])), month: T.count(s.enrollment_id, m + '-01', m + '-31'), year: { absent: t.absent, late: t.late, near: t.near, over: t.over, limit: t.limit } }; }) };
+});
+def('attendance.student', 'grades.view', ({ user }, a) => { A.assertReportCard(user, a.student_id); return all("SELECT e.id, y.*, e.id eid, g.name grade, x.name section FROM enrollments e JOIN school_years y ON y.id=e.sy_id JOIN grade_levels g ON g.id=e.grade_level_id LEFT JOIN sections x ON x.id=e.section_id WHERE e.student_id=? AND e.status IN ('enrolled','withdrawn') ORDER BY y.name DESC", Number(a.student_id)).map((e) => ({ sy: e.name, grade: e.grade, section: e.section, ...T.year(e.eid, e), events: T.events(e.eid, e) })); });
 
 // ===== Fees, discounts, payment plans =====
 const CATEGORIES = ['Tuition', 'Miscellaneous', 'Books and supplies', 'Uniform', 'Activities', 'Other'];
@@ -537,6 +572,8 @@ const REPORTS = {
   grades: ['grades.view', 'Grades of a section', 'Approved grades in every subject, for one term or the final grade', (a) => {
     need(a.section, 'There are no sections yet for this school year. Create one first.'); const x = get('sections', a.section, 'The section'); const cards = roster(x.id).map((r) => reportCard(r.enrollment_id)); const t = a.term === 'final' ? null : Number(a.term || 1); const subj = cards[0]?.lines.map((l) => l.subject) || [];
     return { subtitle: `${cards[0]?.grade || ''} - ${x.name}, ${t ? 'Term ' + t : 'Final grades'}`, columns: [['Name'], ...subj.map((s) => [s, 'n']), ...(t ? [] : [['General average', 'n'], ['Result']])], rows: cards.map((c) => [c.name, ...c.lines.map((l) => (t ? l.terms[t - 1] : l.final) ?? ''), ...(t ? [] : [c.average ?? '', c.result ?? 'Not complete'])]) }; }, ['section', 'term']],
+  attendance: ['grades.view', 'Attendance of a section', 'Days present, late and absent for each student', (a, y) => { need(a.section, 'There are no sections yet for this school year. Create one first.'); const x = get('sections', a.section, 'The section'); const t = a.term === 'final' ? 0 : Number(a.term || 1); const yy = sy(x.sy_id); const [from, to] = t ? T.termRange(yy, t) : [yy.start_date, yy.end_date];
+    return { subtitle: `${one('SELECT name FROM grade_levels WHERE id=?', x.grade_level_id).name} - ${x.name}, ${t ? 'Term ' + t : 'Whole school year'}`, columns: [['Name'], ['Days recorded', 'n'], ['Present', 'n'], ['Late', 'n'], ['Absent', 'n'], ['Attendance rate', 'n']], rows: roster(x.id).map((r) => { const c = T.count(r.enrollment_id, from, to); return [r.name, c.days, c.attended - c.late, c.late, c.absent, c.rate == null ? '' : c.rate.toFixed(1) + '%']; }), empty: 'This section has no students yet.' }; }, ['section', 'term']],
   honors: ['grades.view', 'Academic Excellence Award', 'General average of 90 or higher with no final grade below 80, listed by name', (a, y) => { const l = all(`SELECT e.id FROM enrollments e JOIN grade_levels g ON g.id=e.grade_level_id JOIN students s ON s.id=e.student_id WHERE e.sy_id=? AND e.status='enrolled' AND g.grading='number' ORDER BY g.sort, ${BYNAME}`, y.id).map((e) => reportCard(e.id)).filter((c) => c.honors);
     return { columns: [['Name'], ['Grade level'], ['Section'], ['General average', 'n']], rows: l.map((c) => [c.name, c.grade, c.section || '', c.average]), empty: 'No student qualifies yet. This list fills in after all terms are approved.' }; }],
   collections: ['reports.finance', 'Collections', 'Every payment received between two dates', (a) => { const from = date(a.from || today(), 'From'); const to = date(a.to || today(), 'To'); need(from <= to, 'The "From" date must be before the "To" date.');
@@ -550,7 +587,7 @@ const REPORTS = {
 def('reports.menu', null, ({ user }) => (['teacher', 'parent'].includes(user.role) ? [] : Object.entries(REPORTS).filter(([, r]) => has(user, r[0])).map(([id, r]) => ({ id, title: r[1], about: r[2], filters: r[4] || [], money: r[0] === 'reports.finance' }))));
 def('reports.run', null, ({ user }, a) => {
   need(Object.hasOwn(REPORTS, a.id), 'The report was not found.', 404); const r = REPORTS[a.id]; const y = sy(a.sy_id); need(has(user, r[0]), 'You do not have permission to open this report.', 403);
-  if (['teacher', 'parent'].includes(user.role)) { need(a.id === 'grades' && user.role === 'teacher' && one('SELECT 1 ok FROM sections WHERE id=? AND adviser_id=?', Number(a.section) || 0, user.id), 'You do not have permission to open this report.', 403); }
+  if (['teacher', 'parent'].includes(user.role)) { need(['grades', 'attendance'].includes(a.id) && user.role === 'teacher' && one('SELECT 1 ok FROM sections WHERE id=? AND adviser_id=?', Number(a.section) || 0, user.id), 'You do not have permission to open this report.', 403); }
   return { title: r[1], sy: y.name, terms: y.terms, ...r[3](a, y) };
 });
 def('reports.sections', ['reports.view', 'grades.view'], ({ user }) => (user.role === 'parent' ? [] : all('SELECT x.id, x.name, g.name grade, x.adviser_id FROM sections x JOIN grade_levels g ON g.id=x.grade_level_id WHERE x.sy_id=? ORDER BY g.sort, x.name', sy().id).filter((x) => user.role !== 'teacher' || x.adviser_id === user.id)));
@@ -597,8 +634,11 @@ def('settings.save', 'settings.manage', ({ user }, a) => {
 def('announcements.save', 'settings.manage', ({ user }, a) => { const r = { title: text(a.title, 'Title', { required: true, max: 100 }), body: text(a.body, 'Message', { required: true, max: 1000 }), posted_on: date(a.posted_on || today(), 'Date') }; if (a.id) update('announcements', get('announcements', a.id, 'The announcement').id, r); else insert('announcements', r); log(user, `Posted announcement: ${r.title}`); return { ok: true }; });
 def('announcements.remove', 'settings.manage', (_, a) => { run('DELETE FROM announcements WHERE id=?', Number(a.id)); return { ok: true }; });
 def('years.save', 'settings.manage', ({ user }, a) => {
-  const old = a.id ? get('school_years', a.id, 'The school year') : null; const r = { name: text(a.name, 'School year', { required: true, max: 20 }), start_date: date(a.start_date, 'First day of classes'), end_date: date(a.end_date, 'Last day of classes'), terms: whole(a.terms, 'Number of terms', 3, 4), grading: pick(a.grading, ['adjusted', 'zero'], 'How grades are computed') };
+  const old = a.id ? get('school_years', a.id, 'The school year') : null; const r = { name: text(a.name, 'School year', { required: true, max: 20 }), start_date: date(a.start_date, 'First day of classes'), end_date: date(a.end_date, 'Last day of classes'), terms: whole(a.terms, 'Number of terms', 3, 4), grading: pick(a.grading, ['adjusted', 'zero'], 'How grades are computed'),
+    class_days: whole(a.class_days ?? old?.class_days ?? 201, 'Class days in the school year', 1, 300), att_weight: whole(a.att_weight ?? old?.att_weight ?? 0, 'Attendance in the term grade', 0, 30), late_credit: Number(pick(String(a.late_credit ?? old?.late_credit ?? 100), ['100', '50', '0'], 'A late day counts as')) };
   need(r.start_date < r.end_date, 'The first day must be before the last day.'); need(!one('SELECT 1 ok FROM school_years WHERE name=? AND id<>?', r.name, old?.id ?? 0), 'That school year already exists.');
+  const ends = [a.t1, a.t2, a.t3].slice(0, r.terms - 1).map((d, i) => (d ? date(d, `Last day of Term ${i + 1}`) : null)); r.term_ends = JSON.stringify(ends.every(Boolean) ? ends : old && old.terms === r.terms && old.term_ends ? JSON.parse(old.term_ends) : C.usualTermEnds(r.start_date, r.end_date, r.terms));
+  need([r.start_date, ...JSON.parse(r.term_ends), r.end_date].every((d, i, l) => !i || l[i - 1] < d), 'The last days of the terms must be in order, between the first and last day of classes.');
   if (old) { if (r.terms !== old.terms || r.grading !== old.grading) need(!one('SELECT 1 ok FROM term_grades t JOIN enrollments e ON e.id=t.enrollment_id WHERE e.sy_id=?', old.id), 'The number of terms and the grading method cannot be changed because grades were already approved this school year.'); update('school_years', old.id, r); }
   else { const id = insert('school_years', { ...r, is_current: 0 }); const from = currentSY();
     if (from && bool(a.copy)) { const shift = Number(r.start_date.slice(0, 4)) - Number(from.start_date.slice(0, 4)); const move = (d) => { const [Y, M, D] = d.split('-').map(Number); const last = new Date(Date.UTC(Y + shift, M, 0)).getUTCDate(); return `${Y + shift}-${String(M).padStart(2, '0')}-${String(Math.min(D, last)).padStart(2, '0')}`; };
@@ -611,7 +651,7 @@ def('years.current', 'settings.manage', ({ user }, a) => { const y = get('school
 def('practice.clear', 'settings.manage', ({ user, ctx }, a) => {
   need(String(a.confirm || '').trim().toUpperCase() === 'CLEAR', 'Please type the word CLEAR to continue.'); need(C.getSetting('practice') === '1', 'There is no practice data to clear.');
   const own = user.is_sample; need(!own, 'Please log in with your own Admin account to do this.');
-  for (const t of ['bills', 'payments', 'student_discounts', 'charges', 'term_grades', 'submissions', 'letter_marks', 'scores', 'assessments', 'classes', 'enrollments', 'sections', 'parent_students', 'students', 'announcements', 'counters']) run(`DELETE FROM ${t}`);
+  for (const t of ['attendance', 'bills', 'payments', 'student_discounts', 'charges', 'term_grades', 'submissions', 'letter_marks', 'scores', 'assessments', 'classes', 'enrollments', 'sections', 'parent_students', 'students', 'announcements', 'counters']) run(`DELETE FROM ${t}`);
   run('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE is_sample=1)'); run('UPDATE users SET decided_by=NULL WHERE decided_by IN (SELECT id FROM users WHERE is_sample=1)'); run('DELETE FROM users WHERE is_sample=1'); run('DELETE FROM activity'); C.setSetting('practice', '0'); log(user, 'Cleared the practice data'); return { ok: true };
 });
 

@@ -1,0 +1,57 @@
+SCHOOL MANAGEMENT SYSTEM
+========================
+
+HOW TO START
+1. Copy this whole folder to the main computer (for example, inside Documents).
+   Windows: right-click the zip file and choose "Extract All" first.
+2. Double-click "Start School System".
+3. Your browser opens the system. If it does not, open Chrome or Edge and type:
+   http://localhost:4321
+4. The first time, fill in the name of your school and make your Admin account.
+
+A black or white window also opens. Keep it open while people use the system.
+Close that window to stop the system.
+
+IF THE COMPUTER SHOWS A WARNING THE FIRST TIME
+Windows: click "More info", then "Run anyway". If the firewall asks, allow
+         "Private networks" so that other school computers can connect.
+Mac:     open System Settings, then Privacy & Security, scroll down and click
+         "Open Anyway". You may need to do this two times.
+
+PRACTICE FIRST
+Keep the box "Add made-up students" checked during setup. You can then log in as
+any role with these usernames. The password for all is: practice123
+   registrar    cashier    principal    teacher    parent
+When you are ready for real students: School settings > Practice data > Clear.
+
+OTHER COMPUTERS IN THE SCHOOL
+Go to School settings > Other computers. It shows the address to type.
+The main computer must be on. No internet is needed.
+Use a Wi-Fi that is only for staff and has a password.
+
+TEACHERS AND ATTENDANCE
+- A teacher only sees the grade level where they are the class adviser. Choose the
+  adviser of each section in "Sections and class lists".
+- The adviser records attendance every day: Present, Late or Absent.
+- Attendance shows on class records and report cards. To make it count in the
+  term grade, go to School settings > School year > Edit.
+
+WHERE YOUR RECORDS ARE
+Everything is in the "data" folder. Do not delete it. The system makes a copy
+every day in data/backups. Every week, also download a backup to a USB drive
+from School settings > Backup.
+
+IF THE ADMIN FORGETS THE PASSWORD
+Double-click "Reset Admin Password" on the main computer.
+
+PLEASE CHECK BEFORE REAL USE
+- Fees, discounts and payment plans: enter your school's real amounts.
+- Subjects and grade weights: these follow DepEd Order No. 015, s. 2026 for School
+  Year 2026-2027. Ask your Principal to confirm them against the official order.
+- Receipts printed here are acknowledgment receipts. They do not replace the
+  official receipt or invoice required by the BIR.
+- The system keeps private information about children. Give each person their own
+  account, and follow your school's Data Privacy Act rules.
+
+Fonts: Andika (SIL) and Atkinson Hyperlegible Next (Braille Institute), SIL Open
+Font License. Icons: Lucide, ISC License. Runtime: Node.js.

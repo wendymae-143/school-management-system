@@ -10,6 +10,7 @@ const PERMS = {
   'enroll.manage': 'Enroll students and confirm enrollment',
   'sections.manage': 'Create sections, assign teachers, make class lists',
   'subjects.manage': 'Set up subjects',
+  'attendance.take': 'Take attendance (teachers: only the section they advise)',
   'grades.encode': 'Enter grades for the classes they teach',
   'grades.approve': 'Check and approve grades',
   'grades.view': 'View report cards and academic reports',
@@ -28,7 +29,7 @@ const DEFAULTS = {
   principal: ['students.view', 'sections.manage', 'subjects.manage', 'grades.encode', 'grades.approve', 'grades.view', 'billing.view', 'reports.finance', 'reports.view'],
   registrar: ['students.view', 'students.edit', 'enroll.manage', 'sections.manage', 'subjects.manage', 'grades.view', 'reports.view'],
   cashier: ['students.view', 'billing.view', 'fees.manage', 'charges.manage', 'payments.receive', 'bills.generate', 'reports.finance'],
-  teacher: ['students.view', 'grades.encode', 'grades.view'],
+  teacher: ['students.view', 'attendance.take', 'grades.encode', 'grades.view'],
   parent: ['students.view', 'grades.view', 'billing.view'],
 };
 // Teachers and parents only ever see their own students, so school-wide permissions cannot be given to them.
@@ -83,12 +84,18 @@ function checkTries(key) {
 const wrongTry = (key) => { const t = tries.get(key) || { n: 0 }; tries.set(key, { n: t.n + 1, at: Date.now() }); if (tries.size > 5000) tries.clear(); };
 const goodTry = (key) => tries.delete(key);
 
+// A teacher only sees the grade level where they are an adviser: the section they advise, plus subjects they teach in other sections of that same grade level.
+// Uses "x" for sections and needs the teacher's id three times.
+const TEACHER_SECTION = `(x.adviser_id=? OR (EXISTS (SELECT 1 FROM classes tc WHERE tc.section_id=x.id AND tc.teacher_id=?) AND EXISTS (SELECT 1 FROM sections adv WHERE adv.adviser_id=? AND adv.grade_level_id=x.grade_level_id AND adv.sy_id=x.sy_id)))`;
+const advises = (userId, gradeId, syId) => Boolean(one('SELECT 1 ok FROM sections WHERE adviser_id=? AND grade_level_id=? AND sy_id=?', userId, gradeId, syId));
+// True when the assigned person can really open the class (c = classes, x = sections). Other staff roles are not limited by grade level.
+const CAN_OPEN = `(c.teacher_id IS NOT NULL AND ((SELECT role FROM users WHERE id=c.teacher_id)<>'teacher' OR EXISTS (SELECT 1 FROM sections adv WHERE adv.adviser_id=c.teacher_id AND adv.grade_level_id=x.grade_level_id AND adv.sy_id=x.sy_id)))`;
+
 // ---- Which students can this person see? Returns SQL to add to a WHERE, using "s" for students ----
 function studentScope(user) {
   if (user.role === 'parent') return { sql: 's.id IN (SELECT student_id FROM parent_students WHERE user_id=?)', args: [user.id] };
   if (user.role === 'teacher') {
-    return { sql: `s.id IN (SELECT e.student_id FROM enrollments e JOIN sections x ON x.id=e.section_id LEFT JOIN classes c ON c.section_id=x.id
-      WHERE e.status='enrolled' AND e.sy_id=? AND (x.adviser_id=? OR c.teacher_id=?))`, args: [currentSY()?.id ?? 0, user.id, user.id] };
+    return { sql: `s.id IN (SELECT e.student_id FROM enrollments e JOIN sections x ON x.id=e.section_id WHERE e.status='enrolled' AND e.sy_id=? AND ${TEACHER_SECTION})`, args: [currentSY()?.id ?? 0, user.id, user.id, user.id] };
   }
   return { sql: '1=1', args: [] };
 }
@@ -104,5 +111,5 @@ function assertReportCard(user, studentId) {
   } else assertStudent(user, studentId);
 }
 
-module.exports = { ROLES, PERMS, DEFAULTS, canGive, permsOf, makePassword, checkPassword, passwordRule, usernameRule, startSession, sessionUser, endSession, checkTries, wrongTry, goodTry,
+module.exports = { TEACHER_SECTION, CAN_OPEN, advises, ROLES, PERMS, DEFAULTS, canGive, permsOf, makePassword, checkPassword, passwordRule, usernameRule, startSession, sessionUser, endSession, checkTries, wrongTry, goodTry,
   studentScope, assertStudent, assertReportCard, HOURS };

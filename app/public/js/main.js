@@ -2,6 +2,7 @@ import { S, api, html, icon, on, guard, toast, field, wireForm, formBox, crest, 
 import * as people from './people.js';
 import * as academics from './academics.js';
 import * as money from './money.js';
+import * as attendance from './attendance.js';
 import * as office from './office.js';
 
 const app = document.getElementById('app');
@@ -18,7 +19,7 @@ function menu() {
   return [
     [null, [['#/home', 'home', S.user.role === 'parent' ? 'My children' : 'Home', true]]],
     ['Students', [['#/students', 'students', teacher ? 'My students' : 'Student records', staff && can('students.view')], ['#/enroll', 'enroll', 'Enroll a student', can('enroll.manage')], ['#/enrollment', 'list', 'Confirm and assign', can('enroll.manage')], ['#/sections', 'sections', 'Sections and class lists', can('sections.manage')], ['#/subjects', 'subjects', 'Subjects', can('subjects.manage')]]],
-    ['Grades', [['#/classes', 'classes', S.user.role === 'admin' ? 'Class records' : 'My classes', can('grades.encode') && (teacher || S.user.role === 'admin' || S.user.teaches)], ['#/approve', 'approve', 'Approve grades', can('grades.approve')]]],
+    ['Grades and attendance', [['#/classes', 'classes', S.user.role === 'admin' ? 'Class records' : 'My classes', can('grades.encode') && (teacher || S.user.role === 'admin' || S.user.teaches)], ['#/attendance', 'attendance', 'Attendance', staff && can('attendance.take', 'grades.view')], ['#/approve', 'approve', 'Approve grades', can('grades.approve')]]],
     ['Payments', [['#/accounts', 'accounts', 'Student accounts', staff && can('billing.view')], ['#/bills', 'bills', 'Bills', can('bills.generate')], ['#/fees', 'fees', 'Fees and discounts', can('fees.manage')]]],
     ['Office', [['#/reports', 'reports', 'Reports', staff && !teacher && can('reports.view', 'reports.finance', 'grades.view')], ['#/users', 'users', 'Users and roles', can('users.manage')], ['#/settings', 'settings', 'School settings', can('settings.manage')]]],
   ].map(([t, l]) => [t, l.filter((x) => x[3])]).filter(([, l]) => l.length);
@@ -79,7 +80,7 @@ function mustChange() {
 }
 
 // ===== Which screen to open for each address =====
-const PAGES = { ...people.pages, ...academics.pages, ...money.pages, ...office.pages };
+const PAGES = { ...people.pages, ...academics.pages, ...attendance.pages, ...money.pages, ...office.pages };
 let turn = 0;
 async function route() {
   const mine = ++turn; closePrint(); document.querySelectorAll('dialog').forEach((d) => d.close());

@@ -15,6 +15,7 @@ export const lines = (t) => String(t || '').split('\n').map((x) => x.trim()).fil
 export const money = (c) => (c < 0 ? '-' : '') + '₱' + (Math.abs(c || 0) / 100).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const plain = (c) => (c / 100).toFixed(2);
 export const day = (d, short) => { if (!d) return ''; const [y, m, dd] = d.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString('en-US', { year: 'numeric', month: short ? 'short' : 'long', day: 'numeric' }); };
+export const monthName = (m, short) => { const [y, n] = m.split('-').map(Number); return new Date(y, n - 1, 1).toLocaleDateString('en-US', short ? { month: 'short' } : { month: 'long', year: 'numeric' }); };
 export const age = (b) => { const [y, m, d] = b.split('-').map(Number); const [Y, M, D] = S.today.split('-').map(Number); return Y - y - (M < m || (M === m && D < d) ? 1 : 0); };
 export const count = (n, one, many = one + 's') => `${Number(n).toLocaleString('en-US')} ${n === 1 ? one : many}`;
 export const initials = (n) => String(n || 'S').replace(/[^\p{L}\s]/gu, '').split(/\s+/).filter((w) => /^\p{Lu}/u.test(w)).slice(0, 2).map((w) => w[0]).join('') || 'S';

@@ -98,6 +98,10 @@ CREATE TABLE IF NOT EXISTS bills (
   issued_on TEXT NOT NULL, due_date TEXT NOT NULL, amount_due INTEGER NOT NULL, balance INTEGER NOT NULL, snapshot TEXT NOT NULL, created_by INTEGER REFERENCES users(id));
 CREATE TABLE IF NOT EXISTS announcements (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, posted_on TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_id INTEGER, user_name TEXT, action TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS attendance (
+  enrollment_id INTEGER NOT NULL REFERENCES enrollments(id), day TEXT NOT NULL, mark TEXT NOT NULL CHECK (mark IN ('P','L','A')), note TEXT,
+  section_id INTEGER, saved_by INTEGER, saved_at TEXT NOT NULL, PRIMARY KEY (enrollment_id, day));
+CREATE INDEX IF NOT EXISTS ix_att_day ON attendance(section_id, day);
 CREATE INDEX IF NOT EXISTS ix_enr_sy ON enrollments(sy_id, status);
 CREATE INDEX IF NOT EXISTS ix_enr_sec ON enrollments(section_id);
 CREATE INDEX IF NOT EXISTS ix_chg ON charges(enrollment_id);
@@ -115,6 +119,26 @@ function open() {
   // One single file and a full disk sync on every save, so a power cut cannot lose a payment.
   db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 4000;');
   db.exec(SCHEMA);
+  addAttendance();
+}
+// Last day of each term except the final one. Dates for June openings follow the DepEd calendar for 2026-2027; the school can change them.
+function usualTermEnds(start, end, terms) {
+  const Y = Number(start.slice(0, 4));
+  if (/-0[5-7]-/.test(start)) { const l = terms === 3 ? [`${Y}-09-15`, `${Y}-12-18`] : [`${Y}-08-20`, `${Y}-10-31`, `${Y + 1}-01-15`]; if (l.at(-1) < end) return l; }
+  const a = Date.parse(start); const b = Date.parse(end); return Array.from({ length: terms - 1 }, (_, i) => new Date(a + ((b - a) * (i + 1)) / terms).toISOString().slice(0, 10));
+}
+// Brings a database from the first version up to date. Records are kept, and a backup is saved first.
+let upgraded = false;
+function addAttendance() {
+  if (db.prepare('PRAGMA table_info(school_years)').all().some((c) => c.name === 'term_ends')) return;
+  const inUse = db.prepare('SELECT COUNT(*) n FROM users').get().n > 0;
+  if (inUse) backup('before-update');
+  tx(() => {
+    db.exec("ALTER TABLE school_years ADD COLUMN term_ends TEXT; ALTER TABLE school_years ADD COLUMN class_days INTEGER NOT NULL DEFAULT 201; ALTER TABLE school_years ADD COLUMN att_weight INTEGER NOT NULL DEFAULT 0; ALTER TABLE school_years ADD COLUMN late_credit INTEGER NOT NULL DEFAULT 100;");
+    for (const y of all('SELECT * FROM school_years')) run('UPDATE school_years SET term_ends=? WHERE id=?', JSON.stringify(usualTermEnds(y.start_date, y.end_date, y.terms)), y.id);
+    if (inUse) run("INSERT OR IGNORE INTO role_permissions (role,perm) VALUES ('teacher','attendance.take')");
+  });
+  upgraded = inUse;
 }
 const stmt = (sql) => { let s = cache.get(sql); if (!s) { s = db.prepare(sql); cache.set(sql, s); } return s; };
 const one = (sql, ...p) => stmt(sql).get(...p);
@@ -196,5 +220,5 @@ function restore(file) {
 }
 
 open();
-module.exports = { AppError, need, one, all, run, insert, update, tx, today, now, peso, nextNo, getSetting, setSetting, currentSY, log, text, date, cents, pick, whole,
+module.exports = { usualTermEnds, wasUpgraded: () => upgraded, AppError, need, one, all, run, insert, update, tx, today, now, peso, nextNo, getSetting, setSetting, currentSY, log, text, date, cents, pick, whole,
   backup, listBackups, restore, BACKUP_DIR, DATA_DIR, close: () => db.close() };
