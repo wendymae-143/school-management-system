@@ -6,7 +6,7 @@ const { spawn } = require('node:child_process');
 const os = require('node:os');
 const C = require('./core');
 const A = require('./access');
-const { api } = require('./api');
+const { api, autoBills } = require('./api');
 const U = require('./updates');
 const CHECK = process.argv.includes('--check'); // used to try a new version on a copy of the records
 
@@ -102,6 +102,7 @@ server.listen(PORT, async () => {
   console.log(`\n  The school system is running.\n\n  On this computer:      ${link}${lan.map((l) => `\n  On other computers:    ${l}`).join('')}\n\n  Keep this window open while people are using the system.\n  To stop, close this window.\n`);
   const daily = () => { try { if (C.one("SELECT 1 ok FROM users LIMIT 1") && !C.listBackups().some((b) => b.at === C.today() && b.name.endsWith('-daily.db'))) C.backup('daily'); } catch (e) { console.error('Daily backup failed:', e.message); } };
   daily(); setInterval(daily, 30 * 60e3).unref();
+  const bills = () => { try { C.tx(autoBills); } catch (e) { console.error('Automatic bills:', e.message); } }; setTimeout(bills, 1500).unref(); setInterval(bills, 30 * 60e3).unref();
   U.begin(server);
   openBrowser();
 });

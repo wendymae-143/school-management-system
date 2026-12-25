@@ -123,6 +123,13 @@ function open() {
   addTransmutation();
   addPurpose();
   addPartOfTuition();
+  addAutoBills();
+}
+// Version 1.6: bills made automatically before each due date, and whether staff have opened them yet.
+function addAutoBills() {
+  if (db.prepare('PRAGMA table_info(bills)').all().some((c) => c.name === 'auto')) return;
+  if (db.prepare('SELECT COUNT(*) n FROM users').get().n) backup('before-update');
+  tx(() => db.exec('ALTER TABLE bills ADD COLUMN auto INTEGER NOT NULL DEFAULT 0; ALTER TABLE bills ADD COLUMN opened_at TEXT; CREATE INDEX IF NOT EXISTS ix_bills ON bills(enrollment_id, due_date);'));
 }
 // Version 1.5: a fee such as registration can be part of the tuition instead of an extra charge.
 function addPartOfTuition() {

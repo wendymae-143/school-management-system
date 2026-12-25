@@ -112,6 +112,7 @@ def('home', null, ({ user }) => {
     out.stats.overdue = accts.reduce((t, x) => t + x.overdue, 0);
     out.stats.overdue_students = accts.filter((x) => x.overdue > 0).length;
   }
+  if (has(user, 'bills.generate')) task(count('SELECT COUNT(*) n FROM bills WHERE auto=1 AND opened_at IS NULL AND due_date>=?', today()), 'new bill is ready to print', 'new bills are ready to print', '#/bills', 'Print bills');
   if (user.role === 'parent') {
     out.children = all(`SELECT s.id, ${NAME} name FROM students s JOIN parent_students p ON p.student_id=s.id WHERE p.user_id=? ORDER BY ${BYNAME}`, user.id).map((s) => {
       const e = one("SELECT e.id,e.status,g.name grade,x.name section FROM enrollments e JOIN grade_levels g ON g.id=e.grade_level_id LEFT JOIN sections x ON x.id=e.section_id WHERE e.student_id=? AND e.sy_id=? AND e.status<>'cancelled'", s.id, y.id);
@@ -553,23 +554,42 @@ def('payments.void', 'payments.void', ({ user }, a) => { const p = get('payments
   update('payments', p.id, { voided_at: now(), voided_by: user.id, void_reason: why }); log(user, `Cancelled payment ${p.receipt_no} ${peso(p.amount)}. Reason: ${why}`); return { ok: true }; });
 
 // ===== Bills =====
+const BILLED = `SELECT e.id, e.student_id, s.guardian_name, s.address, s.student_no, ${NAME} name FROM enrollments e JOIN students s ON s.id=e.student_id LEFT JOIN sections x ON x.id=e.section_id JOIN grade_levels g ON g.id=e.grade_level_id`;
+// One bill: everything due on or before the date, less what was paid. Returns null when nothing is due.
+function makeBill(e, due, userId, auto = 0) {
+  const c = account(e.id, due); const older = Math.max(0, olderBalance(e.student_id, e.id)); const amount = c.due_now + older; if (amount <= 0) return null;
+  const group = {}; for (const x of c.charges) if (!x.voided_at) group[x.name] = (group[x.name] || 0) + x.amount;
+  const snapshot = { name: e.name, student_no: e.student_no, guardian: e.guardian_name, address: e.address, grade: c.enrollment.grade, section: c.enrollment.section, sy: c.enrollment.sy, plan: c.enrollment.plan, charges: Object.entries(group), discounts: c.discounts.filter((d) => d.amount).map((d) => [d.name, d.amount]),
+    total: c.total, discount: c.discount, net: c.net, paid: c.paid, balance: c.balance, older, items: c.schedule.filter((l) => l.date <= due && l.paid < l.amount).map((l) => ({ label: l.label, date: l.date, amount: l.amount - l.paid })) };
+  return insert('bills', { bill_no: `BILL-${due.slice(0, 4)}-${String(C.nextNo('bill-' + due.slice(0, 4))).padStart(5, '0')}`, enrollment_id: e.id, issued_on: today(), due_date: due, amount_due: amount, balance: c.balance + older, snapshot: JSON.stringify(snapshot), created_by: userId ?? null, auto });
+}
 def('bills.generate', 'bills.generate', ({ user }, a) => {
   const y = sy(); const due = date(a.due_date, 'Pay on or before'); need(due >= today(), 'The due date cannot be in the past.'); const w = ["e.sy_id=?", "e.status IN ('pending','enrolled')"]; const p = [y.id];
   if (a.enrollment_id) { w.push('e.id=?'); p.push(Number(a.enrollment_id)); } else if (a.section_id) { w.push('e.section_id=?'); p.push(Number(a.section_id)); } else if (a.grade_level_id) { w.push('e.grade_level_id=?'); p.push(Number(a.grade_level_id)); }
   const ids = []; let skipped = 0;
-  for (const e of all(`SELECT e.id, e.student_id, s.guardian_name, s.address, s.student_no, ${NAME} name FROM enrollments e JOIN students s ON s.id=e.student_id LEFT JOIN sections x ON x.id=e.section_id JOIN grade_levels g ON g.id=e.grade_level_id WHERE ${w.join(' AND ')} ORDER BY g.sort, x.name, ${BYNAME}`, ...p)) {
-    const c = account(e.id, due); const older = Math.max(0, olderBalance(e.student_id, e.id)); const amount = c.due_now + older;
-    if (amount <= 0) { skipped++; continue; }
-    const group = {}; for (const x of c.charges) if (!x.voided_at) group[x.name] = (group[x.name] || 0) + x.amount;
-    const snapshot = { name: e.name, student_no: e.student_no, guardian: e.guardian_name, address: e.address, grade: c.enrollment.grade, section: c.enrollment.section, sy: c.enrollment.sy, plan: c.enrollment.plan, charges: Object.entries(group), discounts: c.discounts.filter((d) => d.amount).map((d) => [d.name, d.amount]),
-      total: c.total, discount: c.discount, net: c.net, paid: c.paid, balance: c.balance, older, items: c.schedule.filter((l) => l.date <= due && l.paid < l.amount).map((l) => ({ label: l.label, date: l.date, amount: l.amount - l.paid })) };
-    ids.push(insert('bills', { bill_no: `BILL-${due.slice(0, 4)}-${String(C.nextNo('bill-' + due.slice(0, 4))).padStart(5, '0')}`, enrollment_id: e.id, issued_on: today(), due_date: due, amount_due: amount, balance: c.balance + older, snapshot: JSON.stringify(snapshot), created_by: user.id }));
-  }
+  for (const e of all(`${BILLED} WHERE ${w.join(' AND ')} ORDER BY g.sort, x.name, ${BYNAME}`, ...p)) { const id = makeBill(e, due, user.id); if (id) ids.push(id); else skipped++; }
   need(ids.length, 'No bill was made because nothing is due on or before that date.'); log(user, `Generated ${ids.length} bill(s) due ${due}`); return { ids, skipped };
 });
-def('bills.list', 'bills.generate', (_, a) => { const page = Math.max(0, Number(a.page) || 0); const size = 30; return { size, total: one('SELECT COUNT(*) n FROM bills').n, rows: all(`SELECT b.id, b.bill_no, b.issued_on, b.due_date, b.amount_due, e.student_id, ${NAME} name, g.name grade, x.name section FROM bills b JOIN enrollments e ON e.id=b.enrollment_id JOIN students s ON s.id=e.student_id
-  JOIN grade_levels g ON g.id=e.grade_level_id LEFT JOIN sections x ON x.id=e.section_id ORDER BY b.id DESC LIMIT ${size} OFFSET ?`, page * size) }; });
-def('bills.get', 'billing.view', ({ user }, a) => (a.ids || []).slice(0, 1500).map((id) => { const b = one('SELECT b.*, e.student_id FROM bills b JOIN enrollments e ON e.id=b.enrollment_id WHERE b.id=?', Number(id) || 0); need(b, 'The bill was not found.', 404); A.assertStudent(user, b.student_id); return { ...b, note: C.getSetting('bill_note'), snapshot: JSON.parse(b.snapshot) }; }));
+
+// Automatic bills: a set number of days before each date in the student's own payment schedule.
+const billDays = () => Number(C.getSetting('bill_days', '7')); const autoOn = () => C.getSetting('auto_bills', '1') === '1';
+const plusDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const openLines = (id) => account(id).schedule.filter((l) => l.paid < l.amount && l.date > today());
+const hasBill = (id, due) => Boolean(one('SELECT 1 ok FROM bills WHERE enrollment_id=? AND due_date=?', id, due));
+function autoBills() {
+  const y = currentSY(); if (!y || !autoOn()) return 0; const until = plusDays(today(), billDays()); const made = {};
+  for (const e of all(`${BILLED} WHERE e.sy_id=? AND e.status IN ('pending','enrolled') ORDER BY g.sort, x.name, ${BYNAME}`, y.id)) for (const due of new Set(openLines(e.id).filter((l) => l.date <= until).map((l) => l.date))) if (!hasBill(e.id, due) && makeBill(e, due, null, 1)) made[due] = (made[due] || 0) + 1;
+  for (const [due, n] of Object.entries(made)) log(null, `Made ${n} bill(s) automatically, due ${due}`); return Object.values(made).reduce((t, n) => t + n, 0);
+}
+def('bills.auto', 'bills.generate', () => {
+  const y = sy(); const next = {}; for (const e of all("SELECT id FROM enrollments WHERE sy_id=? AND status IN ('pending','enrolled')", y.id)) for (const due of new Set(openLines(e.id).map((l) => l.date))) if (!hasBill(e.id, due)) next[due] = (next[due] || 0) + 1;
+  const first = Object.keys(next).sort()[0]; const days = billDays();
+  return { on: autoOn(), days, next: first ? { due: first, n: next[first], make: plusDays(first, -days) } : null, unopened: all('SELECT id FROM bills WHERE auto=1 AND opened_at IS NULL AND due_date>=? ORDER BY id', today()).map((r) => r.id) };
+});
+def('bills.setauto', 'bills.generate', ({ user }, a) => { const days = whole(a.days, 'Days before the due date', 1, 60); C.setSetting('auto_bills', bool(a.on)); C.setSetting('bill_days', days); log(user, bool(a.on) ? `Set bills to be made automatically ${days} day(s) before the due date` : 'Turned off automatic bills'); return { made: autoBills() }; });
+def('bills.list', 'bills.generate', (_, a) => { const page = Math.max(0, Number(a.page) || 0); const size = 30; return { size, total: one('SELECT COUNT(*) n FROM bills').n, rows: all(`SELECT b.id, b.enrollment_id, b.auto, b.bill_no, b.issued_on, b.due_date, b.amount_due, e.student_id, ${NAME} name, g.name grade, x.name section FROM bills b JOIN enrollments e ON e.id=b.enrollment_id JOIN students s ON s.id=e.student_id
+  JOIN grade_levels g ON g.id=e.grade_level_id LEFT JOIN sections x ON x.id=e.section_id ORDER BY b.id DESC LIMIT ${size} OFFSET ?`, page * size).map((b) => { const left = account(b.enrollment_id, b.due_date).due_now; return { ...b, left }; }) }; });
+def('bills.get', 'billing.view', ({ user }, a) => (a.ids || []).slice(0, 1500).map((id) => { const b = one('SELECT b.*, e.student_id FROM bills b JOIN enrollments e ON e.id=b.enrollment_id WHERE b.id=?', Number(id) || 0); need(b, 'The bill was not found.', 404); A.assertStudent(user, b.student_id); if (!b.opened_at && has(user, 'bills.generate')) run('UPDATE bills SET opened_at=? WHERE id=?', now(), b.id); return { ...b, note: C.getSetting('bill_note'), snapshot: JSON.parse(b.snapshot) }; }));
 def('bills.of', 'billing.view', ({ user }, a) => { A.assertStudent(user, a.student_id); return all('SELECT b.id,b.bill_no,b.issued_on,b.due_date,b.amount_due FROM bills b JOIN enrollments e ON e.id=b.enrollment_id WHERE e.student_id=? ORDER BY b.id DESC LIMIT 20', Number(a.student_id)); });
 
 // ===== Reports: each one returns a title, column names and rows. "m" marks money columns, "n" number columns. =====
@@ -686,4 +706,4 @@ def('practice.clear', 'settings.manage', ({ user, ctx }, a) => {
   run('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE is_sample=1)'); run('UPDATE users SET decided_by=NULL WHERE decided_by IN (SELECT id FROM users WHERE is_sample=1)'); run('DELETE FROM users WHERE is_sample=1'); run('DELETE FROM activity'); C.setSetting('practice', '0'); log(user, 'Cleared the practice data'); return { ok: true };
 });
 
-module.exports = { api, addAutomaticFees, syncClasses, account };
+module.exports = { autoBills, api, addAutomaticFees, syncClasses, account };

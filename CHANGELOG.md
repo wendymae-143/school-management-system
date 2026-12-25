@@ -1,5 +1,11 @@
 # Changes
 
+## 1.6.0 (2026-12-26)
+
+- Bills are made automatically a set number of days (7 to start) before each date in the student's payment schedule
+- The Home and Bills pages show which bills are new and ready to print
+- The list of bills shows if each one is paid, partly paid or late
+
 ## 1.5.0 (2026-12-25)
 
 - A fee such as registration can be separate (added to the total) or part of the tuition (taken off the tuition)
